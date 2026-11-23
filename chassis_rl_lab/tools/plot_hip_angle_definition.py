@@ -1,5 +1,9 @@
 """生成"髋角定义"示意图（base_link 系侧视 x-z 平面）：docs/figures/hip_angle_definition.png。
 
+.. deprecated:: 2026-11-12
+   已由 ``tools/plot_hip_definition_figures.py`` 取代（角度定义已按 conventions.py + 底盘数据.txt 数值校验），
+   不要再运行本脚本覆盖 ``docs/figures/hip_angle_definition.png``。
+
 图中包含：
 - 零位 q=0（CAD 装配位 = 机械收回端）与伸出 q=0.45 rad 两个姿态的连杆叠加；
 - 前/后髋电机轴位置与髋角正方向（用两姿态的连杆方向画旋转弧）；

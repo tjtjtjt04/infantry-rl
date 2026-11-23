@@ -1,5 +1,9 @@
 """生成"网络输入里的髋角是哪一个"示意图：docs/figures/obs_hip_angles.png。
 
+.. deprecated:: 2026-11-12
+   已由 ``tools/plot_hip_definition_figures.py`` 取代（新增前面两半：obs 位置、换算链与数值表），
+   不要再运行本脚本覆盖 ``docs/figures/obs_hip_angles.png``。
+
 要点：
 - 策略观测第 [9:13] 维 = hip_pos_rel = 4 个 hip 关节角**相对 squat 姿态的偏差**（rad）；
 - 顺序：LF / LB / RF / RB（left_front, left_back, right_front, right_back）；

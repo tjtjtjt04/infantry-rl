@@ -28,6 +28,12 @@
 
 from __future__ import annotations
 
+import os
+
+# 强制 matplotlib 使用无窗口后端（数据导出会画 PNG；避免在 GUI 交互后端下弹图窗）。
+# 必须在任何 pyplot/matplotlib 导入之前设置。
+os.environ.setdefault("MPLBACKEND", "Agg")
+
 import argparse
 import contextlib
 import io
@@ -73,6 +79,12 @@ def parse_args() -> argparse.Namespace:
     # ---- 辅助参数（不改变规格接口）----
     parser.add_argument("--experiment_name", type=str, default=None, help="覆盖 agent cfg 的 experiment_name")
     parser.add_argument("--save_interval", type=int, default=None, help="覆盖保存间隔（迭代数）")
+    parser.add_argument(
+        "--std_max",
+        type=float,
+        default=1.2,
+        help="策略探索 std 上限（每次 PPO update 后裁剪；0 = 不限制）",
+    )
     parser.add_argument("--log_root", type=str, default=None, help="日志根目录（默认相对当前工作目录的 logs/rsl_rl）")
     parser.add_argument(
         "--data_root",
@@ -174,6 +186,10 @@ def resolve_checkpoint(log_root: str, load_run: str = ".*", load_checkpoint: str
 
     * ``load_checkpoint`` 是已存在文件 ⇒ 直接用；
     * 否则把它当正则；``load_run`` 当 run 目录正则（``-1``/空 = 最新 run）。
+
+    注意：匹配到的 run 目录里可能有**本次新建的空 run**（``--run_name`` 里含同样关键字时）
+    或历史空目录。这里按名字从新到旧找，**跳过没有匹配 checkpoint 的 run**，
+    取最新一个真正含 checkpoint 的 run，避免续训时报 "没有匹配的 checkpoint"。
     """
     if load_checkpoint and os.path.isfile(load_checkpoint):
         return os.path.abspath(load_checkpoint)
@@ -189,14 +205,22 @@ def resolve_checkpoint(log_root: str, load_run: str = ".*", load_checkpoint: str
     ]
     if not runs:
         raise FileNotFoundError(f"{log_root} 下没有匹配 {run_pattern!r} 的 run 目录")
-    run_dir = sorted(runs)[-1]
 
     checkpoint_pattern = "model_.*.pt" if load_checkpoint in (None, "", "-1") else load_checkpoint
-    files = [name for name in os.listdir(run_dir) if re.match(checkpoint_pattern, name)]
-    if not files:
-        raise FileNotFoundError(f"{run_dir} 下没有匹配 {checkpoint_pattern!r} 的 checkpoint")
-    files.sort(key=_checkpoint_sort_key)
-    return os.path.join(run_dir, files[-1])
+    skipped: list[str] = []
+    for run_dir in sorted(runs, reverse=True):
+        files = [name for name in os.listdir(run_dir) if re.match(checkpoint_pattern, name)]
+        if not files:
+            skipped.append(os.path.basename(run_dir))
+            continue
+        files.sort(key=_checkpoint_sort_key)
+        if skipped:
+            print(f"[INFO] 跳过无 checkpoint 的 run：{', '.join(skipped)}")
+        return os.path.join(run_dir, files[-1])
+    raise FileNotFoundError(
+        f"{log_root} 下匹配 {run_pattern!r} 的 run 都没有匹配 {checkpoint_pattern!r} 的 checkpoint"
+        f"（跳过了：{', '.join(skipped)}）"
+    )
 
 
 def main() -> int:
@@ -278,6 +302,37 @@ def main() -> int:
     # clip_actions 在 wrapper 内对动作裁剪。
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
     runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
+
+    # 探索噪声上限：100 Hz 训练中 policy std 容易越滚越大（std 13 ≈ 髋力矩噪声 ±32 Nm），
+    # 训练指标里的 failed_to_recover 会被随机动作撑高。每次 PPO update 后把 std 裁到上限。
+    std_max = float(getattr(args_cli, "std_max", 0.0) or 0.0)
+    if std_max > 0.0:
+        try:
+            policy = getattr(runner.alg, "actor", None)
+            if policy is None and hasattr(runner.alg, "get_policy"):
+                policy = runner.alg.get_policy()
+            dist = getattr(policy, "distribution", None)
+            std_param = getattr(dist, "std_param", None)
+            log_std = std_param is None
+            if std_param is None:
+                std_param = getattr(dist, "log_std_param", None)
+            if std_param is not None:
+                original_update = runner.alg.update
+                cap = float(math.log(std_max)) if log_std else std_max
+
+                def update_with_std_clamp(*a, **kw):
+                    result = original_update(*a, **kw)
+                    with torch.no_grad():
+                        std_param.data.clamp_(max=cap)
+                    return result
+
+                runner.alg.update = update_with_std_clamp
+                print(f"[INFO] policy 探索 std 上限：{std_max}")
+            else:
+                print("[WARN] 未找到 actor.distribution.std_param，跳过 std 上限")
+        except Exception:  # noqa: BLE001 - 不同 rsl_rl 版本兼容
+            print("[WARN] std 上限设置失败（不影响训练）：")
+            traceback.print_exc()
 
     # 注意：不要调用 runner.add_git_repo_to_log(__file__)。
     # rsl_rl 5.0.1 的 Logger.init_logging_writer() 会对所有注册仓库执行 git diff 并

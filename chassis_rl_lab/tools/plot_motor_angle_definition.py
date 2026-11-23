@@ -1,5 +1,10 @@
 """生成"电机角定义"示意图：docs/figures/motor_angle_definition.png。
 
+.. deprecated:: 2026-11-12
+   本文档早期把"电机角"假设为中间连杆与大腿的夹角（m），与 底盘数据.txt / conventions.py 不符。
+   现已由 ``tools/plot_hip_definition_figures.py`` 重写为"读数 = q + 零位偏移"，
+   不要再运行本脚本覆盖 ``docs/figures/motor_angle_definition.png``。
+
 电机角 m（按用户电机约定）：
 - 参考：**中间连杆（base_link，两个髋轴之间的机架）**；
 - 测量对象：大腿连杆（ham，连到膝点的那根）；

@@ -17,7 +17,7 @@
 
 控制/仿真
 ---------
-- 物理 200 Hz（``sim.dt = 1/200``），decimation=4 → 控制 50 Hz；episode 20 s（1000 控制步）；
+- 物理 200 Hz（``sim.dt = 1/200``），decimation=2 → 控制 100 Hz；episode 20 s（2000 控制步）；
 - 关节符号约定：所有关节绕世界 +y 轴右手定则正转为正（左右同号）；轮子正转/正力矩 = +x 前进。
 """
 
@@ -79,7 +79,7 @@ HEIGHT_CURRICULUM_STEPS: int = 48 * 1500
 #: 阶段1"收腿稳定/自然倒地"总时长（控制步）：阶段1 不需要，置 0
 STAGE1_SETTLE_STEPS: int = 0
 #: 阶段2 开局"收腿稳定"步数（0.4 s）：髋 PD 把腿保持在最短姿态后再交给策略
-STAGE2_SETTLE_STEPS: int = 20
+STAGE2_SETTLE_STEPS: int = 40  # 0.4 s @ 100 Hz（原 20 步 @ 50 Hz）
 #: **倒地方向课程**阶段长度 [全局控制步]：每 300 iter（48 步/iter）一个阶段。
 #: 阶段0：pitch 正方向倒地 + 辅助力退火；阶段1：pitch 负方向倒地 + 辅助力退火；
 #: 阶段2 起：无辅助力，pitch 正/负每个 episode 随机。
@@ -169,8 +169,8 @@ class ActionsCfg:
         assist_cycle_steps=CURRICULUM_PHASE_STEPS,
         assist_phases=2,
         assist_apply_after_warmup=True,
-        # 鲁棒性：动作延迟 0~2 步（20~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=2,
+        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
+        action_delay_max=4,
         torque_scale_range=(0.9, 1.1),
         torque_lpf_tau_range=(0.02, 0.05),
     )
@@ -198,8 +198,8 @@ class ActionsCfgStage2:
         settle_hip_kd=10.0,
         # 阶段1 已学会轮平衡，阶段2 不再重新施加辅助
         balance_assist=False,
-        # 鲁棒性：动作延迟 0~2 步（20~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=2,
+        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
+        action_delay_max=4,
         torque_scale_range=(0.9, 1.1),
         torque_lpf_tau_range=(0.02, 0.05),
     )
@@ -474,7 +474,7 @@ class TerminationsCfg:
 
     time_out = DoneTerm(func=base_mdp.time_out, time_out=True)
     failed_to_recover = DoneTerm(
-        func=mdp.failed_to_recover, params={"limit_rad": 0.25, "grace_steps": 300}
+        func=mdp.failed_to_recover, params={"limit_rad": 0.50, "grace_steps": 600}
     )
     # NaN/数值爆炸防护：根状态或关节状态出现 NaN/Inf、或速度超限时立即终止该 env
     state_invalid = DoneTerm(
@@ -503,8 +503,8 @@ class ChassisStandUpEnvCfg(ManagerBasedRLEnvCfg):
     height_command_range: tuple[float, float] = HEIGHT_COMMAND_RANGE
 
     def __post_init__(self) -> None:
-        self.decimation = 4  # 50 Hz
-        self.episode_length_s = 20.0  # 1000 个控制步
+        self.decimation = 2  # 100 Hz（1 个控制步 = 10 ms）
+        self.episode_length_s = 20.0  # 2000 个控制步
         self.sim.dt = 1.0 / 200.0
         self.sim.render_interval = self.decimation
         self.sim.device = "cuda:0"
@@ -642,7 +642,9 @@ class ActionsCfgSquat:
     """**蹲姿任务动作**：6 维全部生效（4 髋力矩 + 2 轮力矩），开局 0.4 s 收腿稳定。
 
     - 髋关节全开放（纯力矩，策略直接控制 4 个髋）；
-    - 轮上平衡辅助先开后退火（600 iter 内 1→0），帮助从头学起立/平衡。
+    - **不使用轮上平衡辅助**（``balance_assist=False``）：从第 0 个控制步起就是纯策略自己
+      从倒地站起来，不再"扶着学"。辅助相关参数保留（当前无效），
+      需要恢复辅助时把 ``balance_assist`` 改回 ``True`` 即可。
     """
 
     wheel_leg = ChassisWheelLegActionCfg(
@@ -656,20 +658,20 @@ class ActionsCfgSquat:
         wheel_torque_scale=1.0,
         clip_actions=8.0,
         wheel_unpowered_steps=0,
-        settle_steps=20,
+        settle_steps=40,  # 0.4 s @ 100 Hz
         settle_hip_positions=list(RETRACTED_HIPS),
         settle_hip_kp=300.0,
         settle_hip_kd=10.0,
-        # 轮上平衡辅助：从头训练时"扶着学"，600 iter 内退到 0
-        balance_assist=True,
+        # 轮上平衡辅助：**关闭**——纯策略倒地自起（下列参数保留但已不生效）
+        balance_assist=False,
         assist_kp=15.0,
         assist_kd=1.0,
         assist_scale_start=1.0,
         assist_scale_end=0.0,
         assist_anneal_steps=48 * 600,
         assist_apply_after_warmup=True,
-        # 鲁棒性：动作延迟 0~2 步（20~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=2,
+        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
+        action_delay_max=4,
         torque_scale_range=(0.9, 1.1),
         torque_lpf_tau_range=(0.02, 0.05),
     )

@@ -1,0 +1,238 @@
+{
+  "urdf": "D:\\Robomaster\\RL\\chassis_rl_lab\\chassis_rl_lab\\assets\\chassis-rl\\urdf\\chassis-rl-sim.urdf",
+  "out": "D:\\Robomaster\\RL\\chassis_rl_lab\\chassis_rl_lab\\assets\\chassis-rl\\mjcf\\chassis-rl.xml",
+  "meshdir": "../../../../../chassis-rl/meshes",
+  "n_body": 11,
+  "n_joint": 10,
+  "actuator_order": {
+    "hip": [
+      "left_front_hip",
+      "left_back_hip",
+      "right_front_hip",
+      "right_back_hip"
+    ],
+    "wheel": [
+      "wheel_left",
+      "wheel_right"
+    ],
+    "knee": [
+      "left_front_knee",
+      "left_back_knee",
+      "right_front_knee",
+      "right_back_knee"
+    ],
+    "ctrl_slices": {
+      "hip": [
+        0,
+        4
+      ],
+      "wheel": [
+        4,
+        6
+      ],
+      "knee": [
+        6,
+        10
+      ]
+    }
+  },
+  "joints": [
+    {
+      "name": "left_front_hip",
+      "body": "left_front_ham",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "range": [
+        -0.0001,
+        1.48894
+      ]
+    },
+    {
+      "name": "left_front_knee",
+      "body": "left_front_calf",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "range": [
+        -1.999047,
+        0.0001
+      ]
+    },
+    {
+      "name": "wheel_left",
+      "body": "left_wheel",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "range": null
+    },
+    {
+      "name": "left_back_hip",
+      "body": "left_back_ham",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "range": [
+        -1.489639,
+        0.0001
+      ]
+    },
+    {
+      "name": "left_back_knee",
+      "body": "left_back_calf",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "range": [
+        -0.0001,
+        1.9995
+      ]
+    },
+    {
+      "name": "right_front_hip",
+      "body": "right_front_ham",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "range": [
+        -0.0001,
+        1.48894
+      ]
+    },
+    {
+      "name": "right_front_knee",
+      "body": "right_front_calf",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "range": [
+        -1.999047,
+        0.0001
+      ]
+    },
+    {
+      "name": "wheel_right",
+      "body": "right_wheel",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "range": null
+    },
+    {
+      "name": "right_back_hip",
+      "body": "right_back_ham",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "range": [
+        -1.489639,
+        0.0001
+      ]
+    },
+    {
+      "name": "right_back_knee",
+      "body": "right_back_calf",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "range": [
+        -0.0001,
+        1.9995
+      ]
+    }
+  ],
+  "geoms": [
+    {
+      "link": "base_link",
+      "type": "box",
+      "size": [
+        0.2778971493244171,
+        0.26977431774139404,
+        0.12102435156702995
+      ]
+    },
+    {
+      "link": "left_front_ham",
+      "type": "mesh",
+      "mesh": "left_front_ham.STL"
+    },
+    {
+      "link": "left_front_calf",
+      "type": "mesh",
+      "mesh": "left_front_calf.STL"
+    },
+    {
+      "link": "left_wheel",
+      "type": "cylinder",
+      "radius": 0.06799854338169098,
+      "half_len": 0.013000000268220901
+    },
+    {
+      "link": "left_back_ham",
+      "type": "mesh",
+      "mesh": "left_back_ham.STL"
+    },
+    {
+      "link": "left_back_calf",
+      "type": "mesh",
+      "mesh": "left_back_calf.STL"
+    },
+    {
+      "link": "right_front_ham",
+      "type": "mesh",
+      "mesh": "right_front_ham.STL"
+    },
+    {
+      "link": "right_front_calf",
+      "type": "mesh",
+      "mesh": "right_front_calf.STL"
+    },
+    {
+      "link": "right_wheel",
+      "type": "cylinder",
+      "radius": 0.06799854338169098,
+      "half_len": 0.013000000268220901
+    },
+    {
+      "link": "right_back_ham",
+      "type": "mesh",
+      "mesh": "right_back_ham.STL"
+    },
+    {
+      "link": "right_back_calf",
+      "type": "mesh",
+      "mesh": "right_back_calf.STL"
+    }
+  ],
+  "visual_meshes": true,
+  "skipped_meshes": [],
+  "converted_meshes": [
+    {
+      "obj": "D:\\Robomaster\\RL\\chassis-rl\\meshes\\base_link_converted.obj",
+      "n_tri": 922242,
+      "reused": true
+    }
+  ],
+  "condim": 6
+}

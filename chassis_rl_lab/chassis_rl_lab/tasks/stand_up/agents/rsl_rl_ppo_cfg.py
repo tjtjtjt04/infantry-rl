@@ -49,13 +49,15 @@ class ChassisStandUpPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         value_loss_coef=1.0,
         use_clipped_value_loss=True,
         clip_param=0.2,
-        entropy_coef=0.01,
+        entropy_coef=0.002,  # 100 Hz 训练：降熵，防止探索 std 爆炸（原 0.01）
         num_learning_epochs=5,
         num_mini_batches=4,
         learning_rate=1.0e-3,
         schedule="adaptive",
-        gamma=0.99,
-        lam=0.95,
+        # 100 Hz 控制：gamma/lam 按"保持与 50 Hz 相同的时间视野"换算
+        # （50 Hz: gamma=0.99, lam=0.95 → 100 Hz: sqrt 关系）
+        gamma=0.995,
+        lam=0.975,
         desired_kl=0.01,
         max_grad_norm=1.0,
     )

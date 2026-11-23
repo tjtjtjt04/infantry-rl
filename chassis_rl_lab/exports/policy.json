@@ -1,0 +1,211 @@
+{
+  "format": "chassis_rl_lab_policy_metadata",
+  "format_version": 1,
+  "created_at": "2026-11-19T00:20:37",
+  "task": null,
+  "checkpoint": "D:\\Robomaster\\RL\\chassis_rl_lab\\logs\\rsl_rl\\chassis_rl_stand_up\\2026-11-17_13-14-05_c1_fixed_term05\\model_11695.pt",
+  "checkpoint_info": {
+    "iter": 11695,
+    "size_bytes": 703687,
+    "sha256": "9d7052bb3e6dd49c0b62d2c7302bd222f2b4e7c274bde59be4464e03e0634d73",
+    "mtime": "2026-11-17T13:25:07"
+  },
+  "rsl_rl_version": "5.0.1",
+  "exporter": "tools/export_onnx_torch.py（Isaac-free）",
+  "config_source": "D:\\Robomaster\\RL\\chassis_rl_lab\\logs\\rsl_rl\\chassis_rl_stand_up\\2026-11-17_13-14-05_c1_fixed_term05\\env.yaml",
+  "onnx": {
+    "file": "policy.onnx",
+    "path": "exports\\policy.onnx",
+    "checker": "ok / max|Δ|=3.81e-05",
+    "input_names": [
+      "obs"
+    ],
+    "output_names": [
+      "actions"
+    ],
+    "obs_dim": 25,
+    "action_dim": 6,
+    "batch": 1,
+    "opset": 18,
+    "output_is_mean": true,
+    "obs_normalization_included": true,
+    "normalization": "(obs - mean) / (std + eps)，eps=1e-2 加在 std 上（rsl_rl EmpiricalNormalization）",
+    "note": "batch 固定 1（无 dynamic axes）；obs_normalization_included=True 表示图内已归一化，部署侧不得重复归一化。"
+  },
+  "observations": {
+    "group": "policy",
+    "dim": 25,
+    "order": [
+      "base_ang_vel",
+      "projected_gravity",
+      "commands",
+      "hip_pos_rel",
+      "dof_vel",
+      "last_action"
+    ],
+    "terms": [
+      {
+        "name": "base_ang_vel",
+        "dim": 3,
+        "scale": 0.25
+      },
+      {
+        "name": "projected_gravity",
+        "dim": 3,
+        "scale": 1.0
+      },
+      {
+        "name": "commands",
+        "dim": 3,
+        "scale": 1.0
+      },
+      {
+        "name": "hip_pos_rel",
+        "dim": 4,
+        "scale": 1.0
+      },
+      {
+        "name": "dof_vel",
+        "dim": 6,
+        "scale": 0.05
+      },
+      {
+        "name": "last_action",
+        "dim": 6,
+        "scale": 1.0
+      }
+    ],
+    "note": "顺序与 scale 来自该 run 的 env.yaml；obs = 按 order 顺序把各 term 输出拼接（concatenate_terms=True），每个 term 先乘它自己的 scale，然后送进 ONNX（归一化在图内部）。"
+  },
+  "actions": {
+    "dim": 6,
+    "term_name": "wheel_leg",
+    "term_type": "ChassisWheelLegAction",
+    "use_hip_actions": true,
+    "mask_hip_actions": false,
+    "hip_control": "torque",
+    "wheel_control": "torque",
+    "hip_scale": 0.25,
+    "hip_torque_scale_nm_per_unit": 2.5,
+    "wheel_scale": 10.0,
+    "wheel_torque_scale_nm_per_unit": 1.0,
+    "hip_effort_limit_nm": 20.0,
+    "hip_peak_effort_nm": 40.0,
+    "wheel_effort_limit_nm": 4.92,
+    "clip_actions": 8.0,
+    "knee_margin": 0.01,
+    "settle_steps": 40,
+    "mapping": {
+      "a[0:4]": "hip_torque[i] = clamp(hip_torque_scale * a[i], ±20 Nm)（顺序 = hip_order；hip_torque_scale = 2.5 Nm/unit）",
+      "a[4:6]": "wheel_torque[i] = clamp(wheel_torque_scale * a[4 + i], ±4.92 Nm)（顺序 = wheel_order；wheel_torque_scale = 1 Nm/unit；正力矩 = 车体 +x 前进）",
+      "knee": "knee 不在动作里：每个控制步用 FiveBarSolver 由实测 hip 解出 knee 目标（warm start + 限位内留 knee_margin）后作为位置目标下发"
+    },
+    "note": "策略动作先被 clip 到 ±8.0，再按上表映射为关节力矩/目标。"
+  },
+  "height_command": {
+    "channel": "observations.order 里 commands 的第 3 维（commands = [lin_vel_x, ang_vel_yaw, height_cmd×5]）",
+    "unit": "m（喂进去之前 ×5）",
+    "note": "速度指令本任务不做跟踪，前两维固定 0；高度跟踪任务要把目标高度填第 3 维。"
+  },
+  "joints": {
+    "hip_order": [
+      "left_front_hip",
+      "left_back_hip",
+      "right_front_hip",
+      "right_back_hip"
+    ],
+    "knee_order": [
+      "left_front_knee",
+      "left_back_knee",
+      "right_front_knee",
+      "right_back_knee"
+    ],
+    "wheel_order": [
+      "wheel_left",
+      "wheel_right"
+    ],
+    "convention": {
+      "frame": "base_link：x 前 / y 左 / z 上",
+      "joint_positive": "所有关节绕世界 +y 轴右手定则旋转为正，左右同号",
+      "wheel_positive": "轮子正转 = 车体 +x（前进）；前进需要正轮速",
+      "q_zero": "q=0 = CAD 装配位 = 机械行程收回端"
+    }
+  },
+  "squat_pose": {
+    "data": {
+      "hips": {
+        "left_front_hip": 0.034966003417968766,
+        "left_back_hip": -0.034966003417968766,
+        "right_front_hip": 0.034966003417968766,
+        "right_back_hip": -0.034966003417968766
+      },
+      "knees": {
+        "left_front_knee": -0.029901010674671463,
+        "left_back_knee": 0.029901005198029768,
+        "right_front_knee": -0.029901010674671463,
+        "right_back_knee": 0.029901005198029768
+      },
+      "base_height": 0.17560745656417576,
+      "wheel_radius": 0.06800000434779141,
+      "limits_margin": 0.03,
+      "termination": {
+        "base_too_low": 0.12560745656417577,
+        "base_too_high": 0.3256074565641758,
+        "tilt_rad": 0.5
+      },
+      "hips_delta": 0.034966003417968766,
+      "margins": {
+        "left_front_hip": 0.03506600341796877,
+        "left_back_hip": 0.03506600341796877,
+        "right_front_hip": 0.03506600341796877,
+        "right_back_hip": 0.03506600341796877,
+        "left_front_knee": 0.030001010674671463,
+        "left_back_knee": 0.030001005198029767,
+        "right_front_knee": 0.030001010674671463,
+        "right_back_knee": 0.030001005198029767
+      },
+      "closure_residual": {
+        "left": 3.1031676915590914e-17,
+        "right": 3.1031676915590914e-17
+      },
+      "base_height_side": {
+        "left": 0.17560745656417576,
+        "right": 0.17560745656417576
+      },
+      "search": {
+        "objective": "最小 base_height（最深）s.t. 4 个 hip + 4 个 knee 相对限位 margin >= 0.03 rad",
+        "symmetry": "front_hip = +delta, back_hip = -delta, 左右相同；knees 由闭链解算",
+        "method": "粗扫描(步长 0.002 rad)定界 + 二分细化(tol 1e-7 rad)，warm start 保持物理装配支路",
+        "note": "q=0 是机械行程收回端，base height 随 delta 单调上升；因此最深的可行姿态即满足 margin 的最小 delta",
+        "deeper_check": {
+          "delta": 0.033966003417968765,
+          "min_margin": 0.029131007375447087,
+          "base_height": 0.1754923397408396
+        }
+      },
+      "convention": "所有关节以绕世界 +y 轴右手定则旋转为正（从 +y 看向 -y 逆时针），左右同号。平面角度约定 phi = atan2(-z, x)：base_link 系 x-z 投影，从 +x 起、向下（-z）为正；对某关节施加 q 即在对应连杆的绝对角上加 q。q = 0 = CAD 装配位 = 机械行程收回端。正转 = 前 hip/后 hip 向下摆（腿伸长），前膝负转 = 伸长，后膝正转 = 伸长，轮子正转 = 车体向 +x（前进）。y 分量对闭链无影响：各链在平行的 y 平面内绕 +y/-y 轴转动，闭链条件为 x-z 平面内前链轮轴点与后链轴孔锚点重合。",
+      "source_planar_json": "chassis_rl_lab/data/chassis_rl_planar.json",
+      "generated_by": "tools/fit_planar_model.py"
+    },
+    "base_height": 0.17560745656417576,
+    "note": "hips/knees 为 squat 姿态绝对关节角（rad），左右相同。"
+  },
+  "wheel": {
+    "radius": 0.06800000434779141
+  },
+  "sim": {
+    "dt": 0.005,
+    "decimation": 2,
+    "control_hz": 100.0,
+    "physics_engine": "PhysX (Isaac Sim)",
+    "note": "MuJoCo sim2sim 复现时用 tools/build_mjcf.py + scripts/mujoco_sim2sim.py"
+  },
+  "deployment_notes": [
+    "观测：按 observations.order 顺序拼接各 term，并逐项乘 terms[i].scale。",
+    "归一化：已在 ONNX 图内，部署端输入原始（乘过 scale 的）观测，不要再归一化。",
+    "动作：输出为动作均值 [1,6]，先 clip 到 ±clip_actions，再按 actions.mapping 换算。",
+    "knee 不参与动作：用与训练一致的解析闭链解算（同一份 chassis_rl_planar.json / squat_pose.json）。",
+    "关节符号：绕世界 +y 右手定则正转，左右同号；轮子正转 = 车体前进。"
+  ],
+  "warnings": []
+}

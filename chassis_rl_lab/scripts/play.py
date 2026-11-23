@@ -23,6 +23,12 @@
 
 from __future__ import annotations
 
+import os
+
+# 强制 matplotlib 使用无窗口后端（数据导出会画 PNG；避免在 GUI 交互后端下弹图窗）。
+# 必须在任何 pyplot/matplotlib 导入之前设置。
+os.environ.setdefault("MPLBACKEND", "Agg")
+
 import argparse
 import math
 import os
@@ -76,7 +82,7 @@ def parse_args() -> argparse.Namespace:
         "--no-assist",
         action="store_true",
         default=False,
-        help="关闭平衡辅助力矩（评估'无辅助'的从倒地到起立；训练配置里 balance_assist 默认开）",
+        help="关闭平衡辅助力矩（评估'无辅助'的从倒地到起立；阶段1 任务默认开，蹲姿/高度任务默认已关）",
     )
     parser.add_argument(
         "--trace",
@@ -94,9 +100,16 @@ def parse_args() -> argparse.Namespace:
         "--sweep_interval",
         type=int,
         default=100,
-        help="--height_sweep 的切换间隔（控制步，50 Hz；默认 100 步 = 2 s）",
+        help="--height_sweep 的切换间隔（控制步，100 Hz；默认 100 步 = 1 s）",
     )
     parser.add_argument("--seed", type=int, default=None, help="随机种子（None = 用 agent cfg 默认）")
+    parser.add_argument(
+        "--fall_sign",
+        type=int,
+        default=None,
+        choices=(-1, 0, 1),
+        help="强制初始倒地方向：-1 = 反方向(-pitch)，+1 = 正方向(+pitch)，0 = 每 episode 随机（默认 None = 用任务 cfg）",
+    )
     parser.add_argument("--experiment_name", type=str, default=None, help="覆盖 agent cfg 的 experiment_name")
     parser.add_argument("--load_run", type=str, default=None, help="run 目录（正则/目录名）；配合 --checkpoint -1")
     parser.add_argument("--log_root", type=str, default=None, help="日志根目录（默认 <项目根>/logs/rsl_rl）")
@@ -215,8 +228,27 @@ def main() -> int:
     else:
         print("[INFO] 观测噪声      : 按训练配置（BMI088 IMU 噪声开启）")
 
-    # --no-assist：评估"无辅助"起立。训练配置里 balance_assist=True 且退火会让 scale 从 1.0
-    # 重新开始，所以评估时必须显式关掉，否则等于带着辅助跑。
+    # --fall_sign：强制初始倒地方向（-1 反方向 / +1 正方向 / 0 随机）
+    if args_cli.fall_sign is not None:
+        try:
+            reset_root_term = env_cfg.events.reset_root
+            if reset_root_term is None:
+                raise AttributeError("当前任务没有 reset_root 事件")
+            params = reset_root_term.params
+            if int(args_cli.fall_sign) == 0:
+                params["fixed_sign"] = None
+                params["phase_steps"] = 0
+                desc = "随机（每 episode ±pitch）"
+            else:
+                params["fixed_sign"] = int(args_cli.fall_sign)
+                params["phase_steps"] = 0
+                desc = "正方向 (+pitch)" if int(args_cli.fall_sign) > 0 else "反方向 (-pitch)"
+            print(f"[INFO] 初始倒地方向    : {desc}（--fall_sign {int(args_cli.fall_sign)}）")
+        except Exception as exc:  # noqa: BLE001 - 任务没有该事件时忽略
+            print(f"[WARN] --fall_sign 无法应用：{exc}")
+
+    # --no-assist：评估"无辅助"起立。阶段1（Chassis-Stand-Up-v0）训练配置里 balance_assist=True
+    # 且退火会让 scale 从 1.0 重新开始，评估时必须显式关掉；蹲姿/高度任务默认已关闭，本开关无效果。
     if args_cli.no_assist:
         action_term_cfg = getattr(getattr(env_cfg, "actions", None), "wheel_leg", None)
         if action_term_cfg is not None and getattr(action_term_cfg, "balance_assist", False):

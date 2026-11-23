@@ -177,36 +177,40 @@ def _write_plots(scalars: dict[str, list[tuple[int, float]]], plot_dir: Path) ->
     """生成各组 PNG，返回实际生成的文件名列表。"""
     import matplotlib
 
-    matplotlib.use("Agg")  # 无窗口后端（必须在 pyplot 之前设置）
+    matplotlib.use("Agg", force=True)  # 无窗口后端（必须在 pyplot 之前设置；force 防止环境里已选 GUI 后端）
     import matplotlib.pyplot as plt
 
     written: list[str] = []
-    for filename, panels in _PLOT_GROUPS.items():
-        panels_resolved = {
-            title: _expand_group(scalars, patterns) for title, patterns in panels.items()
-        }
-        panels_resolved = {title: tags for title, tags in panels_resolved.items() if tags}
-        if not panels_resolved:
-            continue
+    try:
+        for filename, panels in _PLOT_GROUPS.items():
+            panels_resolved = {
+                title: _expand_group(scalars, patterns) for title, patterns in panels.items()
+            }
+            panels_resolved = {title: tags for title, tags in panels_resolved.items() if tags}
+            if not panels_resolved:
+                continue
 
-        fig, axes = plt.subplots(len(panels_resolved), 1, figsize=(10, 3.2 * len(panels_resolved)))
-        if len(panels_resolved) == 1:
-            axes = [axes]
-        for ax, (title, tags) in zip(axes, panels_resolved.items()):
-            for tag in tags:
-                steps = [p[0] for p in scalars[tag]]
-                values = [p[1] for p in scalars[tag]]
-                ax.plot(steps, values, label=tag, linewidth=1.2)
-            ax.set_title(title)
-            ax.set_xlabel("iteration")
-            ax.grid(True, alpha=0.3)
-            if len(tags) <= 8:
-                ax.legend(fontsize=7, loc="best")
-        fig.tight_layout()
-        out_path = plot_dir / filename
-        fig.savefig(out_path, dpi=120)
-        plt.close(fig)
-        written.append(filename)
+            fig, axes = plt.subplots(len(panels_resolved), 1, figsize=(10, 3.2 * len(panels_resolved)))
+            if len(panels_resolved) == 1:
+                axes = [axes]
+            for ax, (title, tags) in zip(axes, panels_resolved.items()):
+                for tag in tags:
+                    steps = [p[0] for p in scalars[tag]]
+                    values = [p[1] for p in scalars[tag]]
+                    ax.plot(steps, values, label=tag, linewidth=1.2)
+                ax.set_title(title)
+                ax.set_xlabel("iteration")
+                ax.grid(True, alpha=0.3)
+                if len(tags) <= 8:
+                    ax.legend(fontsize=7, loc="best")
+            fig.tight_layout()
+            out_path = plot_dir / filename
+            fig.savefig(out_path, dpi=120)
+            plt.close(fig)
+            written.append(filename)
+    finally:
+        # 兜底：即使某个图生成时抛异常，也关闭所有 figure，避免 GUI 后端残留窗口
+        plt.close("all")
     return written
 
 

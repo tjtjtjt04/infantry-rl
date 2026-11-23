@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  chassis-rl.xml —— MuJoCo 模型（自动生成，请勿手改）
+
+  生成来源 : chassis_rl_lab/assets/chassis-rl/urdf/chassis-rl-sim.urdf
+  生成命令 : python tools/build_mjcf.py
+
+  与训练（Isaac Lab / PhysX）的对应关系：
+    * 浮基 + 10 个单轴关节（4 hip + 4 knee + 2 wheel），关节轴统一绕世界 +y、左右同号；
+    * **没有闭链约束**：4 个 knee 是被动随动关节，由 FiveBarSolver 用实测 hip 解算后
+      作为位置目标下发（与 PhysX 训练侧完全同构）；
+    * 执行器：hip / wheel 为力矩（±20 / ±4.92 Nm），knee 为位置（kp=1000, kv=25, ±40 Nm）；
+    * 机器人自身不互撞（contype/conaffinity 设为 2/1），与训练 enabled_self_collisions=False 一致。
+-->
+<mujoco model="chassis-rl_mujoco">
+  <compiler angle="radian" meshdir="../../../../../chassis-rl/meshes" autolimits="true"/>
+  <option timestep="0.005" cone="elliptic" impratio="10" solver="Newton" iterations="100" tolerance="1e-10"/>
+  <size njmax="2000" nconmax="200"/>
+  <default>
+    <default class="collision">
+      <geom group="3" contype="2" conaffinity="1" friction="0.8 0.02 0.01" condim="6" solref="0.01 1"/>
+    </default>
+    <default class="visual">
+      <geom group="2" contype="0" conaffinity="0" density="0"/>
+    </default>
+  </default>
+  <asset>
+    <mesh name="mesh_base_link" file="base_link_converted.obj"/>
+    <mesh name="mesh_left_front_ham" file="left_front_ham.STL"/>
+    <mesh name="mesh_left_front_calf" file="left_front_calf.STL"/>
+    <mesh name="mesh_left_wheel" file="left_wheel.STL"/>
+    <mesh name="mesh_left_back_ham" file="left_back_ham.STL"/>
+    <mesh name="mesh_left_back_calf" file="left_back_calf.STL"/>
+    <mesh name="mesh_right_back_ham" file="right_back_ham.STL"/>
+    <mesh name="mesh_right_back_calf" file="right_back_calf.STL"/>
+    <mesh name="mesh_right_front_ham" file="right_front_ham.STL"/>
+    <mesh name="mesh_right_front_calf" file="right_front_calf.STL"/>
+    <mesh name="mesh_right_wheel" file="right_wheel.STL"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.3 0.45 0.55" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1"/>
+  </asset>
+  <worldbody>
+    <geom name="floor" type="plane" size="0 0 0.05" material="grid" contype="1" conaffinity="2" friction="0.8 0.02 0.01" condim="3"/>
+    <light name="key" pos="2 -2 3" dir="-0.4 0.4 -1" directional="true" diffuse="0.7 0.7 0.7"/>
+  <body name="base_link" pos="0 0 0.17161">
+      <freejoint name="root"/>
+        <inertial pos="-0.0067139 -0.00018909 0.0055232" mass="11.339" fullinertia="0.013783 0.028471 0.016412 -0.00000365 -0.00001016 0.00000192"/>
+        <geom class="visual" type="mesh" mesh="mesh_base_link" pos="0 0 0"/>
+        <geom class="collision" name="base_link_collision" type="box" size="0.27789715 0.26977432 0.12102435" pos="0.00638342 0.00030899 0.02143072"/>
+        <body name="left_front_ham" pos="0.071525 0.16831 0.030406">
+          <joint name="left_front_hip" type="hinge" pos="0 0 0" axis="0 1 0" range="-0.0001 1.48894" damping="2"/>
+            <inertial pos="0.096345 0.0047072 0.017243" mass="0.34034" fullinertia="0.00011924 0.00081315 0.00074173 0.00000176 -0.00011569 0.00000031"/>
+            <geom class="visual" type="mesh" mesh="mesh_left_front_ham" pos="0 0 0"/>
+            <geom class="collision" name="left_front_ham_collision" type="mesh" mesh="mesh_left_front_ham" pos="0 0 0"/>
+            <body name="left_front_calf" pos="0.14273 0.021 0.025547">
+              <joint name="left_front_knee" type="hinge" pos="0 0 0" axis="0 1 0" range="-1.999047 0.0001"/>
+                <inertial pos="-0.15446 -0.0015817 -0.1132" mass="0.884" fullinertia="0.0017587 0.0046642 0.0029982 0.000002 -0.0019248 0.00000193"/>
+                <geom class="visual" type="mesh" mesh="mesh_left_front_calf" pos="0 0 0"/>
+                <geom class="collision" name="left_front_calf_collision" type="mesh" mesh="mesh_left_front_calf" pos="0 0 0"/>
+                <body name="left_wheel" pos="-0.21773 0.034945 -0.15966">
+                  <joint name="wheel_left" type="hinge" pos="0 0 0" axis="0 1 0" limited="false"/>
+                    <inertial pos="0 -0.0039251 0" mass="0.337" fullinertia="0.00048617 0.00095993 0.00048652 0 -0.00000029 0"/>
+                    <geom class="visual" type="mesh" mesh="mesh_left_wheel" pos="0 0 0"/>
+                    <geom class="collision" name="left_wheel_collision" type="cylinder" size="0.06799854 0.013" pos="0 -0.00175 0" quat="0.7071068 -0.7071068 0 0"/>
+                </body>
+            </body>
+        </body>
+        <body name="left_back_ham" pos="-0.078475 0.17081 0.030406">
+          <joint name="left_back_hip" type="hinge" pos="0 0 0" axis="0 1 0" range="-1.489639 0.0001" damping="2"/>
+            <inertial pos="-0.10143 0.0054426 0.018159" mass="0.26495" fullinertia="0.00008431 0.00057487 0.0005218 0 0.00008051 0"/>
+            <geom class="visual" type="mesh" mesh="mesh_left_back_ham" pos="0 0 0"/>
+            <geom class="collision" name="left_back_ham_collision" type="mesh" mesh="mesh_left_back_ham" pos="0 0 0"/>
+            <body name="left_back_calf" pos="-0.14273 0.0185 0.025549">
+              <joint name="left_back_knee" type="hinge" pos="0 0 0" axis="0 1 0" range="-0.0001 1.9995"/>
+                <inertial pos="0.11689 -0.0085987 -0.086919" mass="0.35489" fullinertia="0.00051979 0.0013558 0.0008489 0.00000067 0.00053625 -0.00000055"/>
+                <geom class="visual" type="mesh" mesh="mesh_left_back_calf" pos="0 0 0"/>
+                <geom class="collision" name="left_back_calf_collision" type="mesh" mesh="mesh_left_back_calf" pos="0 0 0"/>
+            </body>
+        </body>
+        <body name="right_front_ham" pos="0.071525 -0.16769 0.030406" quat="-0.00000367 0 0 -1">
+          <joint name="right_front_hip" type="hinge" pos="0 0 0" axis="0 -1 0" range="-0.0001 1.48894" damping="2"/>
+            <inertial pos="-0.096166 0.0046172 0.017211" mass="0.33903" fullinertia="0.00011901 0.0008127 0.0007415 -0.00000176 0.00011569 0.00000031"/>
+            <geom class="visual" type="mesh" mesh="mesh_right_front_ham" pos="0 0 0"/>
+            <geom class="collision" name="right_front_ham_collision" type="mesh" mesh="mesh_right_front_ham" pos="0 0 0"/>
+            <body name="right_front_calf" pos="-0.14273 0.021 0.025547">
+              <joint name="right_front_knee" type="hinge" pos="0 0 0" axis="0 -1 0" range="-1.999047 0.0001"/>
+                <inertial pos="0.15431 -0.0015063 -0.11309" mass="0.882" fullinertia="0.0017587 0.0046642 0.0029984 -0.000002 0.0019251 0.00000193"/>
+                <geom class="visual" type="mesh" mesh="mesh_right_front_calf" pos="0 0 0"/>
+                <geom class="collision" name="right_front_calf_collision" type="mesh" mesh="mesh_right_front_calf" pos="0 0 0"/>
+                <body name="right_wheel" pos="0.21773 0.034945 -0.15966">
+                  <joint name="wheel_right" type="hinge" pos="0 0 0" axis="0 -1 0" limited="false"/>
+                    <inertial pos="0 -0.0038064 0" mass="0.337" fullinertia="0.00049754 0.00098169 0.00049786 0 0.00000027 0"/>
+                    <geom class="visual" type="mesh" mesh="mesh_right_wheel" pos="0 0 0"/>
+                    <geom class="collision" name="right_wheel_collision" type="cylinder" size="0.06799854 0.013" pos="0 -0.00175 0" quat="0.7071068 -0.7071068 0 0"/>
+                </body>
+            </body>
+        </body>
+        <body name="right_back_ham" pos="-0.078475 -0.17019 0.030406" quat="-0.00000367 0 0 -1">
+          <joint name="right_back_hip" type="hinge" pos="0 0 0" axis="0 -1 0" range="-1.489639 0.0001" damping="2"/>
+            <inertial pos="0.10123 0.005343 0.018123" mass="0.26364" fullinertia="0.00008407 0.00057442 0.00052156 0 -0.00008051 0"/>
+            <geom class="visual" type="mesh" mesh="mesh_right_back_ham" pos="0 0 0"/>
+            <geom class="collision" name="right_back_ham_collision" type="mesh" mesh="mesh_right_back_ham" pos="0 0 0"/>
+            <body name="right_back_calf" pos="0.14273 0.0185 0.025549">
+              <joint name="right_back_knee" type="hinge" pos="0 0 0" axis="0 -1 0" range="-0.0001 1.9995"/>
+                <inertial pos="-0.11906 -0.0091591 -0.088474" mass="0.36608" fullinertia="0.00052488 0.0013671 0.00085556 -0.00000069 -0.00053875 -0.00000056"/>
+                <geom class="visual" type="mesh" mesh="mesh_right_back_calf" pos="0 0 0"/>
+                <geom class="collision" name="right_back_calf_collision" type="mesh" mesh="mesh_right_back_calf" pos="0 0 0"/>
+            </body>
+        </body>
+  </body>
+  </worldbody>
+  <actuator>
+    <motor name="hip_left_front_hip" joint="left_front_hip" ctrlrange="-20 20" gear="1"/>
+    <motor name="hip_left_back_hip" joint="left_back_hip" ctrlrange="-20 20" gear="1"/>
+    <motor name="hip_right_front_hip" joint="right_front_hip" ctrlrange="-20 20" gear="1"/>
+    <motor name="hip_right_back_hip" joint="right_back_hip" ctrlrange="-20 20" gear="1"/>
+    <motor name="wheel_wheel_left" joint="wheel_left" ctrlrange="-4.92 4.92" gear="1"/>
+    <motor name="wheel_wheel_right" joint="wheel_right" ctrlrange="-4.92 4.92" gear="1"/>
+    <position name="knee_left_front_knee" joint="left_front_knee" kp="1000" kv="25" ctrlrange="-1.999047 0.0001" forcerange="-40 40"/>
+    <position name="knee_left_back_knee" joint="left_back_knee" kp="1000" kv="25" ctrlrange="-0.0001 1.9995" forcerange="-40 40"/>
+    <position name="knee_right_front_knee" joint="right_front_knee" kp="1000" kv="25" ctrlrange="-1.999047 0.0001" forcerange="-40 40"/>
+    <position name="knee_right_back_knee" joint="right_back_knee" kp="1000" kv="25" ctrlrange="-0.0001 1.9995" forcerange="-40 40"/>
+  </actuator>
+</mujoco>
