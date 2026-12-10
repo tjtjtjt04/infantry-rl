@@ -27,6 +27,8 @@ terminating                            -1：非 time-out 的终止（掉高/倾�
 
 from __future__ import annotations
 
+import math
+
 import torch
 
 from isaaclab.assets import Articulation
@@ -41,6 +43,8 @@ __all__ = [
     "is_alive",
     "upright",
     "tilt_l2",
+    "stationary_vel",
+    "neg_pitch_l2",
     "pitch_progress",
     "base_height",
     "base_height_track",
@@ -91,48 +95,78 @@ def is_terminated(env) -> torch.Tensor:
     ).float()
 
 
-def upright(
-    env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"), denom: float = 0.2
-) -> torch.Tensor:
-    """保持机身竖直：``exp(-||g_xy||^2 / denom)``，其中 g = 机体系投影重力。
+def _gravity_xy_sq_rel(asset: Articulation, pitch_ref_rad: float = 0.0) -> torch.Tensor:
+    """相对参考俯仰角 ``pitch_ref_rad`` 的水平重力投影平方 ``g_x_rel^2 + g_y^2``。
 
-    机身完全竖直时 g_xy = 0，奖励为 1；倾斜越大奖励越小。
-    ``denom`` 越小核越窄（对倾角越严格）：
-    - 蹲姿平衡任务：denom=0.2（= exp(-5x)）；
-    - 起立任务：denom=0.02（= exp(-50x)），17° 倾角时奖励 ≈ 0，避免"歪着不动
-      还能拿 65% 姿态奖励"的 reward hacking。
+    当 ``pitch = pitch_ref_rad, roll = 0`` 时，``g_b = [sin(p), 0, -cos(p)]``，
+    经绕 +y 轴旋转 ``-pitch_ref_rad`` 后 ``g_x_rel = cos(p)*g_x + sin(p)*g_z = 0``，
+    使姿态奖励的零误差点精确对齐物理静平衡角。
     """
+    g = asset.data.projected_gravity_b
+    if pitch_ref_rad == 0.0:
+        return torch.sum(torch.square(g[:, :2]), dim=1)
+    c = math.cos(float(pitch_ref_rad))
+    s = math.sin(float(pitch_ref_rad))
+    g_x_rel = c * g[:, 0] + s * g[:, 2]
+    return torch.square(g_x_rel) + torch.square(g[:, 1])
+
+
+def upright(
+    env,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    denom: float = 0.2,
+    pitch_ref_rad: float = 0.0,
+) -> torch.Tensor:
+    """保持机身竖直（或对齐 ``pitch_ref_rad`` 物理静平衡角）：``exp(-||g_xy_rel||^2 / denom)``。"""
     asset: Articulation = env.scene[asset_cfg.name]
-    gravity_xy_sq = torch.sum(torch.square(asset.data.projected_gravity_b[:, :2]), dim=1)
+    gravity_xy_sq = _gravity_xy_sq_rel(asset, pitch_ref_rad)
     return _exp_kernel(gravity_xy_sq, float(denom))
 
 
-def tilt_l2(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """机身倾斜度平方 ``||g_xy||^2``（0 = 完全竖直，1 = 完全横躺）。
-
-    用作**惩罚项**（负权重）：与 ``upright`` 的指数核不同，它在任何倾角下都有梯度，
-    用于"从倒地起立"任务——窄核 exp(-50x) 在 17° 时已≈0，倒地姿态没有学习信号。
-    """
+def tilt_l2(
+    env,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    pitch_ref_rad: float = 0.0,
+) -> torch.Tensor:
+    """相对 ``pitch_ref_rad`` 的机身倾斜度平方 ``||g_xy_rel||^2``（0 = 精确处于参考平衡角）。"""
     asset: Articulation = env.scene[asset_cfg.name]
-    return _finite(
-        torch.sum(torch.square(asset.data.projected_gravity_b[:, :2]), dim=1)
-    )
+    return _finite(_gravity_xy_sq_rel(asset, pitch_ref_rad))
 
 
-def pitch_progress(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """姿态改善过程量：``pitch * pitch_rate``（pitch 单位 rad，pitch_rate 单位 rad/s）。
+def neg_pitch_l2(
+    env,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    threshold_rad: float = 0.0,
+    pitch_ref_rad: float = 0.0,
+) -> torch.Tensor:
+    """相对 ``pitch_ref_rad`` 的后仰（``pitch < pitch_ref_rad``）非对称倾斜平方惩罚。
 
-    用作**负权重**奖励（如 weight=-1.5）：朝竖直方向转动时 product<0 → 奖励为正，
-    背离竖直转动时 product>0 → 奖励为负。作用是给"起立"任务**每一步**都提供梯度，
-    解决"必须连续多步同向力矩才有奖励、随机探索凑不出来"的稀疏奖励问题。
-
-    pitch 用机体系投影重力：pitch = asin(g_b.x)；pitch_rate 用 body 角速度 y 分量。
+    公式：``max(0, -(pitch - pitch_ref_rad) - threshold_rad)^2``。
+    当 ``pitch_ref_rad`` 对齐物理静平衡角（如 ``-6.48°``）时，仅在车身真正相对平衡角继续后仰
+    超过 ``threshold_rad`` 死区后才叠加额外防倒梯度，不再把稳态平衡点往前推向 ``0°``。
     """
     asset: Articulation = env.scene[asset_cfg.name]
     g_x = torch.clamp(asset.data.projected_gravity_b[:, 0], -1.0, 1.0)
-    pitch = torch.asin(g_x)
+    pitch_rel = torch.asin(g_x) - float(pitch_ref_rad)
+    neg_excess = torch.clamp(-pitch_rel - float(threshold_rad), min=0.0)
+    return _finite(torch.square(neg_excess))
+
+
+def pitch_progress(
+    env,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    pitch_ref_rad: float = 0.0,
+) -> torch.Tensor:
+    """姿态改善过程量：``(pitch - pitch_ref_rad) * pitch_rate``（rad²/s）。
+
+    用作**负权重**奖励（如 weight=-1.5）：朝 ``pitch_ref_rad`` 方向转动时 product<0 → 奖励为正，
+    背离平衡角转动时 product>0 → 奖励为负。
+    """
+    asset: Articulation = env.scene[asset_cfg.name]
+    g_x = torch.clamp(asset.data.projected_gravity_b[:, 0], -1.0, 1.0)
+    pitch_rel = torch.asin(g_x) - float(pitch_ref_rad)
     pitch_rate = asset.data.root_ang_vel_b[:, 1]
-    return _finite(pitch * pitch_rate)
+    return _finite(pitch_rel * pitch_rate)
 
 
 def base_height(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
@@ -176,6 +210,22 @@ def base_lin_vel_xy_l2(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"))
     """机身水平线速度惩罚：``vx^2 + vy^2``（机体系），抑制原地漂移。"""
     asset: Articulation = env.scene[asset_cfg.name]
     return _finite(torch.sum(torch.square(asset.data.root_lin_vel_b[:, :2]), dim=1))
+
+
+def stationary_vel(
+    env,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    sigma: float = 0.01,
+) -> torch.Tensor:
+    """原地静止高斯奖励核：``exp(-(vx^2 + vy^2) / sigma)``（机体系）。
+
+    弥补二次惩罚 ``vx^2`` 在低速区（如 0.10 m/s）梯度过平的死角：
+    ``sigma = 0.01`` 时 ``0.00 m/s -> 1.0``、``0.10 m/s -> 0.37``、``0.124 m/s -> 0.21``，
+    迫使策略将最后一段慢速前溜彻底刹停到 0。
+    """
+    asset: Articulation = env.scene[asset_cfg.name]
+    v_xy_sq = torch.sum(torch.square(asset.data.root_lin_vel_b[:, :2]), dim=1)
+    return _exp_kernel(v_xy_sq, float(sigma))
 
 
 def base_ang_vel_xy_l2(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:

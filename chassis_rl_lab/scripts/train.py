@@ -135,8 +135,13 @@ from isaaclab.utils.io import dump_yaml  # noqa: E402
 from isaaclab_rl.rsl_rl import (  # noqa: E402
     RslRlVecEnvWrapper,
     handle_deprecated_rsl_rl_cfg,
-    handle_deprecated_rsl_rl_checkpoint,
 )
+
+try:  # Isaac Lab 3.0 已移除 handle_deprecated_rsl_rl_checkpoint
+    from isaaclab_rl.rsl_rl import handle_deprecated_rsl_rl_checkpoint  # noqa: E402
+except ImportError:
+    def handle_deprecated_rsl_rl_checkpoint(path, *_args, **_kwargs):  # noqa: ANN001, ANN202
+        return path
 
 # 触发 chassis_rl_lab/tasks 的 gym.register
 try:

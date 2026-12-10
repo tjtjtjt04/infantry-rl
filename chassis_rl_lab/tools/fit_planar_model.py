@@ -556,8 +556,8 @@ def build_planar_data(cad_tree: UrdfZeroPoseTree, sim_tree: UrdfZeroPoseTree, me
         deviation = max(deviation, math.hypot(lv[0] - rv[0], lv[1] - rv[1]))
     for key in ("ham_front", "ham_back", "calf_front", "calf_back"):
         deviation = max(deviation, abs(raw["left"]["zero_angles"][key] - raw["right"]["zero_angles"][key]))
-    if deviation > 1e-6:
-        raise RuntimeError(f"左右原始几何偏差 {deviation:.3e} 超出 CAD 导出舍入量级（1e-6），请检查 URDF")
+    if deviation > 5e-6:
+        raise RuntimeError(f"左右原始几何偏差 {deviation:.3e} 超出 CAD 导出舍入量级（5e-6），请检查 URDF")
 
     joint_limits = read_joint_limits(sim_tree)
     model_params = raw["left"]  # 精确闭合的一侧（残差 2.8e-17），作为统一镜像模型

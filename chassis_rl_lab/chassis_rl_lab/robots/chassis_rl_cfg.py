@@ -44,34 +44,56 @@ from chassis_rl_lab.kinematics import (
 ASSET_DIR: Path = Path(__file__).resolve().parents[1] / "assets" / "chassis-rl"
 #: 统一 +y 关节约定、无 loop_joint 的仿真 URDF（由 tools/build_sim_urdf.py 生成）
 URDF_PATH: Path = ASSET_DIR / "urdf" / "chassis-rl-sim.urdf"
-#: 由 tools/build_asset.py 生成的 USD（USD_PATH.parent 是转换器输出目录）
-USD_PATH: Path = ASSET_DIR / "urdf" / "chassis-rl-sim" / "chassis-rl-sim.usd"
+#: 由 tools/build_asset.py 生成的 USD（兼容 Isaac Lab 3.0 输出的 nested .usda 与 2.x 的 .usd）
+_USD_V3: Path = ASSET_DIR / "urdf" / "chassis-rl-sim" / "chassis-rl-sim" / "chassis-rl-sim.usda"
+USD_PATH: Path = _USD_V3 if _USD_V3.is_file() else (ASSET_DIR / "urdf" / "chassis-rl-sim" / "chassis-rl-sim.usd")
 
 # --------------------------------------------------------------------------- #
-# 执行器参数（与真实机器人对齐：V8009P 电机 40 Nm / 16.755 rad/s，轮 4.92 Nm / 61.47 rad/s）
+# 执行器参数（与真实机器人对齐：V8009P 电机 40 Nm / 16.755 rad/s；
+# 轮侧 M3508 + C620 + 268/17 减速箱，参数来自 2026-11-30 参数辨识 最终结论.md）
 #
 # 增益说明：squat 姿态在机械行程收回端附近（hip 距限位仅 ~0.035 rad），
 # 若 hip PD 太软，重力会让腿先"折"到限位（静止偏差 ≈ 4.3 Nm / kp），
 # 所以 hip kp 取 300（静态偏差 ~0.014 rad），knee kp 取 1000（knee 静态偏差
-# ~0.008 rad，闭链残差 ~2 mm）。轮子只做速度跟踪，damping=2.0（与旧项目 squat 一致）。
+# ~0.008 rad，闭链残差 ~2 mm）。轮子默认速度模式 damping=2.0；力矩模式在
+# stand_up_env_cfg.py 中改为实测粘滞阻尼 WHEEL_VISCOUS_DAMPING。
 # --------------------------------------------------------------------------- #
 HIP_STIFFNESS: float = 300.0
 HIP_DAMPING: float = 10.0
 KNEE_STIFFNESS: float = 1000.0
 KNEE_DAMPING: float = 25.0
-WHEEL_STIFFNESS: float = 0.0  # 轮子只做速度跟踪
-WHEEL_DAMPING: float = 2.0
+WHEEL_STIFFNESS: float = 0.0  # 轮子不做位置跟踪
+WHEEL_DAMPING: float = 2.0  # 速度控制模式默认阻尼；力矩模式覆盖为 WHEEL_VISCOUS_DAMPING
 
 #: 髋关节**持续**力矩上限 [Nm]（电机峰值 40 Nm 不能长时间保持，训练/部署按 20 Nm 算）
 HIP_EFFORT_LIMIT: float = 20.0
 #: 髋关节峰值力矩（仅文档参考；资产 USD 里 URDF 仍记录 40 Nm）
 HIP_PEAK_EFFORT: float = 40.0
 KNEE_EFFORT_LIMIT: float = 40.0
-WHEEL_EFFORT_LIMIT: float = 4.92
+
+#: 轮电机辨识参数（M3508 + C620，268/17 减速箱，输出轴口径，左右均值；仅采用物理量 J/b/τc/τs）
+WHEEL_GEAR_RATIO: float = 268.0 / 17.0  # ≈ 15.7647
+WHEEL_KT_NM_PER_A: float = 0.246  # 输出轴力矩常数 [Nm/A]
+WHEEL_EFFORT_LIMIT: float = 4.92  # 0.246 Nm/A × 20 A
+#: 输出轴空载转速上限 [rad/s]（9000 rpm / (268/17) × 2π/60 ≈ 59.784 rad/s）
+WHEEL_VELOCITY_LIMIT: float = 9000.0 / WHEEL_GEAR_RATIO * (2.0 * 3.141592653589793 / 60.0)
+#: 24 V 母线反电动势/内阻压降开始限制满流 20 A 的拐点轮速 [rad/s]（约 80% 空载转速）
+WHEEL_BACKEMF_KNEE_VEL: float = 0.80 * WHEEL_VELOCITY_LIMIT
+#: 辨识轮侧总等效惯量 J_w [kg·m²]（左 0.005039 / 右 0.005100，均值 0.005070）
+WHEEL_INERTIA_TOTAL: float = 0.005070
+#: URDF 中车轮刚体自身绕轮轴惯量 I_yy [kg·m²]（新版无裁判系统 URDF：左 0.000573 / 右 0.000573，均值 0.000573）
+WHEEL_INERTIA_CAD: float = 0.000573
+#: 需写入 PhysX 的轮关节电枢惯量 [kg·m²]（J_w − I_yy_cad，即转子+减速箱折算惯量）
+WHEEL_ARMATURE: float = WHEEL_INERTIA_TOTAL - WHEEL_INERTIA_CAD  # ≈ 0.004497
+#: 辨识轮侧粘滞阻尼 b_w [Nm·s/rad]（左 0.002199 / 右 0.002429，均值 0.002314）
+WHEEL_VISCOUS_DAMPING: float = 0.002314
+#: 辨识轮侧动库仑摩擦 τc_w [Nm]（左 0.0644 / 右 0.0568，均值 0.0606）
+WHEEL_COULOMB_FRICTION: float = 0.0606
+#: 辨识轮侧静摩擦/起动死区阈值 τs_w [Nm]（0.18~0.27 A 仅 42~62% 起动，≥0.46 A 全起动）
+WHEEL_STATIC_FRICTION: float = 0.085
 
 HIP_VELOCITY_LIMIT: float = 16.755
 KNEE_VELOCITY_LIMIT: float = 16.755
-WHEEL_VELOCITY_LIMIT: float = 61.4705
 
 #: hip 位置动作缩放（rad / 动作单位）；策略动作被 clip 到 [-6, 6] 时约 ±1.5 rad
 HIP_ACTION_SCALE: float = 0.25
@@ -155,6 +177,7 @@ CHASSIS_RL_CFG = ArticulationCfg(
             velocity_limit_sim=WHEEL_VELOCITY_LIMIT,
             stiffness=WHEEL_STIFFNESS,
             damping=WHEEL_DAMPING,
+            armature=WHEEL_ARMATURE,
         ),
     },
     soft_joint_pos_limit_factor=1.0,
@@ -173,6 +196,17 @@ __all__ = [
     "SQUAT_KNEES",
     "SQUAT_BASE_HEIGHT",
     "WHEEL_RADIUS",
+    "WHEEL_GEAR_RATIO",
+    "WHEEL_KT_NM_PER_A",
+    "WHEEL_EFFORT_LIMIT",
+    "WHEEL_VELOCITY_LIMIT",
+    "WHEEL_BACKEMF_KNEE_VEL",
+    "WHEEL_INERTIA_TOTAL",
+    "WHEEL_INERTIA_CAD",
+    "WHEEL_ARMATURE",
+    "WHEEL_VISCOUS_DAMPING",
+    "WHEEL_COULOMB_FRICTION",
+    "WHEEL_STATIC_FRICTION",
     "HIP_ACTION_SCALE",
     "WHEEL_ACTION_SCALE",
     "SIM_DT",

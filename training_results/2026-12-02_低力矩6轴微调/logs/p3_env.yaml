@@ -1,0 +1,1199 @@
+class_type: isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv
+sim:
+  device: cuda:0
+  dt: 0.005
+  gravity: !!python/tuple
+  - 0.0
+  - 0.0
+  - -9.81
+  physics_prim_path: /physicsScene
+  physics_material:
+    func: isaaclab.sim.spawners.materials.physics_materials:spawn_rigid_body_material
+    static_friction: 1.0
+    dynamic_friction: 1.0
+    restitution: 0.0
+    density: null
+    compliant_contact_stiffness: null
+    compliant_contact_damping: null
+    compliant_contact_acceleration_spring: null
+    friction_combine_mode: multiply
+    restitution_combine_mode: multiply
+    damping_combine_mode: null
+    _usd_applied_schema: PhysxMaterialAPI
+    _usd_field_exceptions: {}
+    _usd_namespace: physxMaterial
+  use_fabric: true
+  render_interval: 2
+  enable_scene_query_support: false
+  use_newton_actuators: true
+  physics:
+    class_type: isaaclab_physx.physics.physx_manager:PhysxManager
+    deterministic: false
+    solver_type: 1
+    solve_articulation_contact_last: false
+    min_position_iteration_count: 1
+    max_position_iteration_count: 255
+    min_velocity_iteration_count: 0
+    max_velocity_iteration_count: 255
+    enable_scene_query_support: false
+    enable_ccd: false
+    enable_stabilization: false
+    enable_external_forces_every_iteration: true
+    enable_enhanced_determinism: false
+    bounce_threshold_velocity: 0.5
+    friction_offset_threshold: 0.04
+    friction_correlation_distance: 0.025
+    gpu_max_rigid_contact_count: 8388608
+    gpu_max_rigid_patch_count: 163840
+    gpu_found_lost_pairs_capacity: 2097152
+    gpu_found_lost_aggregate_pairs_capacity: 33554432
+    gpu_total_aggregate_pairs_capacity: 2097152
+    gpu_collision_stack_size: 67108864
+    gpu_heap_capacity: 67108864
+    gpu_temp_buffer_capacity: 16777216
+    gpu_max_num_partitions: 8
+    gpu_max_soft_body_contacts: 1048576
+    gpu_max_particle_contacts: 1048576
+    launcher_type: isaaclab_physx.app:KitLauncher
+  create_stage_in_memory: false
+  logging_level: WARNING
+  save_logs_to_file: true
+  log_dir: null
+  visualizer_cfgs: []
+  default_visualizer_cfg: null
+ui_window_class_type: isaaclab.envs.ui.manager_based_rl_env_window:ManagerBasedRLEnvWindow
+seed: 17
+decimation: 2
+scene:
+  class_type: isaaclab.scene.interactive_scene:InteractiveScene
+  num_envs: 2048
+  env_spacing: 4.0
+  lazy_sensor_update: true
+  replicate_physics: true
+  filter_collisions: true
+  clone_in_fabric: false
+  clone_cfg:
+    clone_strategy: isaaclab.cloner.cloner_strategies:sequential
+    clone_combinations: []
+    clone_template: /World/envs/env_{}
+    replicate_physics: true
+  ground:
+    class_type: isaaclab.assets.asset:Asset
+    cloning_contexts: null
+    prim_path: /World/ground
+    spawn:
+      func: isaaclab.sim.spawners.from_files.from_files:spawn_ground_plane
+      visible: true
+      semantic_tags: null
+      copy_from_source: true
+      spawn_path: /World/ground
+      usd_path: https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Environments/Grid/default_ground_plane_checker_v1/default_ground_plane.usda
+      color: null
+      size: !!python/tuple
+      - 100.0
+      - 100.0
+      physics_material:
+        func: isaaclab.sim.spawners.materials.physics_materials:spawn_rigid_body_material
+        static_friction: 1.0
+        dynamic_friction: 1.0
+        restitution: 0.0
+        density: null
+        compliant_contact_stiffness: null
+        compliant_contact_damping: null
+        compliant_contact_acceleration_spring: null
+        friction_combine_mode: multiply
+        restitution_combine_mode: multiply
+        damping_combine_mode: null
+        _usd_applied_schema: PhysxMaterialAPI
+        _usd_field_exceptions: {}
+        _usd_namespace: physxMaterial
+    init_state:
+      pos: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      rot: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+    collision_group: 0
+    debug_vis: false
+    disable_shape_checks: null
+  robot:
+    class_type: isaaclab.assets.articulation.articulation:Articulation
+    cloning_contexts: null
+    prim_path: /World/envs/env_[^/]+/Robot
+    spawn:
+      func: isaaclab.sim.spawners.from_files.from_files:spawn_from_usd
+      visible: true
+      semantic_tags: null
+      copy_from_source: true
+      spawn_path: /World/envs/env_0/Robot
+      mass_props: null
+      deformable_props: null
+      volume_deformable_props: null
+      surface_deformable_props: null
+      mass_props_create_if_missing: false
+      rigid_props: null
+      collision_props: null
+      activate_contact_sensors: false
+      scale: null
+      articulation_props:
+        articulation_enabled: null
+        fix_root_link: false
+        enabled_self_collisions: false
+        solver_position_iteration_count: null
+        solver_velocity_iteration_count: null
+        sleep_threshold: null
+        stabilization_threshold: null
+        _usd_applied_schema: PhysxArticulationAPI
+        _usd_field_exceptions:
+          PhysxArticulationAPI: !!python/tuple
+          - physxArticulation
+          - - articulation_enabled
+        _usd_namespace: physxArticulation
+      articulation_props_create_if_missing: false
+      fix_root_link: null
+      fixed_tendons_props: null
+      spatial_tendons_props: null
+      joint_drive_props: null
+      joint_drive_props_create_if_missing: false
+      ensure_drives_exist: false
+      visual_material_path: material
+      visual_material: null
+      visual_material_bindings: {}
+      physics_material_path: material
+      physics_material: null
+      usd_path: /root/gpufree-data/chassis_rl_lab/chassis_rl_lab/assets/chassis-rl/urdf/chassis-rl-sim/chassis-rl-sim.usd
+      variants: null
+      make_uninstanceable: false
+    init_state:
+      pos: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.1717070043
+      rot: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      lin_vel: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      ang_vel: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      joint_pos:
+        left_front_hip: 0.034966003417968766
+        left_back_hip: -0.034966003417968766
+        right_front_hip: 0.034966003417968766
+        right_back_hip: -0.034966003417968766
+        left_front_knee: -0.029901010674671463
+        left_back_knee: 0.029901005198029768
+        right_front_knee: -0.029901010674671463
+        right_back_knee: 0.029901005198029768
+        wheel_left: 0.0
+        wheel_right: 0.0
+      joint_vel:
+        .*: 0.0
+    collision_group: 0
+    debug_vis: false
+    disable_shape_checks: null
+    articulation_root_prim_path: null
+    soft_joint_pos_limit_factor: 1.0
+    joint_ordering: null
+    body_ordering: null
+    actuators:
+      hips:
+        class_type: isaaclab.actuators.actuator_pd:ImplicitActuator
+        joint_names_expr:
+        - left_front_hip
+        - left_back_hip
+        - right_front_hip
+        - right_back_hip
+        actuator_effort_limit: null
+        actuator_velocity_limit: null
+        joint_effort_limit: null
+        joint_velocity_limit: null
+        effort_limit_sim: 20.0
+        velocity_limit_sim: 16.755
+        stiffness: 0.0
+        damping: 2.0
+        armature: null
+        friction: null
+        dynamic_friction: null
+        viscous_friction: null
+        effort_limit: null
+        velocity_limit: null
+      knees:
+        class_type: isaaclab.actuators.actuator_pd:ImplicitActuator
+        joint_names_expr:
+        - left_front_knee
+        - left_back_knee
+        - right_front_knee
+        - right_back_knee
+        actuator_effort_limit: null
+        actuator_velocity_limit: null
+        joint_effort_limit: null
+        joint_velocity_limit: null
+        effort_limit_sim: 40.0
+        velocity_limit_sim: 16.755
+        stiffness: 1000.0
+        damping: 25.0
+        armature: null
+        friction: null
+        dynamic_friction: null
+        viscous_friction: null
+        effort_limit: null
+        velocity_limit: null
+      wheels:
+        class_type: isaaclab.actuators.actuator_pd:ImplicitActuator
+        joint_names_expr:
+        - wheel_left
+        - wheel_right
+        actuator_effort_limit: null
+        actuator_velocity_limit: null
+        joint_effort_limit: null
+        joint_velocity_limit: null
+        effort_limit_sim: 4.92
+        velocity_limit_sim: 59.78403930338785
+        stiffness: 0.0
+        damping: 0.002314
+        armature: 0.004099
+        friction: null
+        dynamic_friction: null
+        viscous_friction: null
+        effort_limit: null
+        velocity_limit: null
+    actuator_value_resolution_debug_print: false
+  dome_light:
+    class_type: isaaclab.assets.asset:Asset
+    cloning_contexts: null
+    prim_path: /World/Light
+    spawn:
+      func: isaaclab.sim.spawners.lights.lights:spawn_light
+      visible: true
+      semantic_tags: null
+      copy_from_source: true
+      spawn_path: /World/Light
+      prim_type: DomeLight
+      color: !!python/tuple
+      - 0.75
+      - 0.75
+      - 0.75
+      enable_color_temperature: false
+      color_temperature: 6500.0
+      normalize: false
+      exposure: 0.0
+      intensity: 1500.0
+      texture_file: null
+      texture_format: automatic
+      visible_in_primary_ray: true
+    init_state:
+      pos: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      rot: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+    collision_group: 0
+    debug_vis: false
+    disable_shape_checks: null
+recorders:
+  dataset_file_handler_class_type: isaaclab.utils.datasets.hdf5_dataset_file_handler:HDF5DatasetFileHandler
+  dataset_export_dir_path: /tmp/isaaclab/logs
+  dataset_filename: dataset
+  dataset_export_mode: 1
+  export_in_record_pre_reset: true
+  export_in_close: false
+  dataset_compression: true
+observations:
+  policy:
+    concatenate_terms: true
+    concatenate_dim: -1
+    enable_corruption: true
+    history_length: null
+    flatten_history_dim: true
+    history_order: term
+    base_ang_vel:
+      func: chassis_rl_lab.tasks.common.mdp.observations:imu_gyro
+      params: {}
+      modifiers: null
+      noise:
+        func: isaaclab.utils.noise.noise_model:gaussian_noise
+        operation: add
+        mean: 0.0
+        std: !!python/object/apply:torch._utils._rebuild_tensor_v2
+        - !!python/object/apply:torch.storage._load_from_bytes
+          - !!binary |
+            gAKKCmz8nEb5IGqoUBkugAJN6QMugAJ9cQAoWBAAAABwcm90b2NvbF92ZXJzaW9ucQFN6QNYDQAA
+            AGxpdHRsZV9lbmRpYW5xAohYCgAAAHR5cGVfc2l6ZXNxA31xBChYBQAAAHNob3J0cQVLAlgDAAAA
+            aW50cQZLBFgEAAAAbG9uZ3EHSwR1dS6AAihYBwAAAHN0b3JhZ2VxAGN0b3JjaApGbG9hdFN0b3Jh
+            Z2UKcQFYDgAAADk0MDY0MjI2NDk2NDk2cQJYAwAAAGNwdXEDSwNOdHEEUS6AAl1xAFgOAAAAOTQw
+            NjQyMjY0OTY0OTZxAWEuAwAAAAAAAAACRhc8PKOtO7gGtjs=
+        - 0
+        - !!python/tuple
+          - 3
+        - !!python/tuple
+          - 1
+        - false
+        - !!python/object/apply:collections.OrderedDict
+          - []
+      clip: null
+      scale: 0.25
+      delay_min_lag: 0
+      delay_max_lag: 0
+      delay_hold_prob: 1.0
+      history_length: 0
+      flatten_history_dim: true
+    projected_gravity:
+      func: chassis_rl_lab.tasks.common.mdp.observations:imu_gravity
+      params: {}
+      modifiers: null
+      noise:
+        func: isaaclab.utils.noise.noise_model:gaussian_noise
+        operation: add
+        mean: 0.0
+        std: !!python/object/apply:torch._utils._rebuild_tensor_v2
+        - !!python/object/apply:torch.storage._load_from_bytes
+          - !!binary |
+            gAKKCmz8nEb5IGqoUBkugAJN6QMugAJ9cQAoWBAAAABwcm90b2NvbF92ZXJzaW9ucQFN6QNYDQAA
+            AGxpdHRsZV9lbmRpYW5xAohYCgAAAHR5cGVfc2l6ZXNxA31xBChYBQAAAHNob3J0cQVLAlgDAAAA
+            aW50cQZLBFgEAAAAbG9uZ3EHSwR1dS6AAihYBwAAAHN0b3JhZ2VxAGN0b3JjaApGbG9hdFN0b3Jh
+            Z2UKcQFYDgAAADk0MDY0MjI2MTQyODAwcQJYAwAAAGNwdXEDSwNOdHEEUS6AAl1xAFgOAAAAOTQw
+            NjQyMjYxNDI4MDBxAWEuAwAAAAAAAACrEFA7C09oO5ViiTs=
+        - 0
+        - !!python/tuple
+          - 3
+        - !!python/tuple
+          - 1
+        - false
+        - !!python/object/apply:collections.OrderedDict
+          - []
+      clip: null
+      scale: 1.0
+      delay_min_lag: 0
+      delay_max_lag: 0
+      delay_hold_prob: 1.0
+      history_length: 0
+      flatten_history_dim: true
+    commands:
+      func: chassis_rl_lab.tasks.common.mdp.observations:commands_obs
+      params: {}
+      modifiers: null
+      noise: null
+      clip: null
+      scale: null
+      delay_min_lag: 0
+      delay_max_lag: 0
+      delay_hold_prob: 1.0
+      history_length: 0
+      flatten_history_dim: true
+    hip_pos_rel:
+      func: chassis_rl_lab.tasks.common.mdp.observations:hip_pos_rel
+      params:
+        asset_cfg:
+          name: robot
+          joint_names:
+          - left_front_hip
+          - left_back_hip
+          - right_front_hip
+          - right_back_hip
+          joint_ids: !!python/object/apply:builtins.slice
+          - null
+          - null
+          - null
+          fixed_tendon_names: null
+          fixed_tendon_ids: !!python/object/apply:builtins.slice
+          - null
+          - null
+          - null
+          body_names: null
+          body_ids: !!python/object/apply:builtins.slice
+          - null
+          - null
+          - null
+          object_collection_names: null
+          object_collection_ids: !!python/object/apply:builtins.slice
+          - null
+          - null
+          - null
+          preserve_order: true
+      modifiers: null
+      noise: null
+      clip: null
+      scale: 1.0
+      delay_min_lag: 0
+      delay_max_lag: 0
+      delay_hold_prob: 1.0
+      history_length: 0
+      flatten_history_dim: true
+    dof_vel:
+      func: chassis_rl_lab.tasks.common.mdp.observations:actuated_dof_vel
+      params: {}
+      modifiers: null
+      noise: null
+      clip: null
+      scale: 0.05
+      delay_min_lag: 0
+      delay_max_lag: 0
+      delay_hold_prob: 1.0
+      history_length: 0
+      flatten_history_dim: true
+    last_action:
+      func: isaaclab.envs.mdp.observations:last_action
+      params: {}
+      modifiers: null
+      noise: null
+      clip: null
+      scale: null
+      delay_min_lag: 0
+      delay_max_lag: 0
+      delay_hold_prob: 1.0
+      history_length: 0
+      flatten_history_dim: true
+actions:
+  wheel_leg:
+    class_type: chassis_rl_lab.tasks.common.mdp.actions:ChassisWheelLegAction
+    asset_name: robot
+    debug_vis: false
+    clip: null
+    hip_joint_names:
+    - left_front_hip
+    - left_back_hip
+    - right_front_hip
+    - right_back_hip
+    knee_joint_names:
+    - left_front_knee
+    - left_back_knee
+    - right_front_knee
+    - right_back_knee
+    wheel_joint_names:
+    - wheel_left
+    - wheel_right
+    hip_scale: 0.25
+    hip_control: torque
+    hip_torque_scale: 2.5
+    wheel_scale: 10.0
+    knee_margin: 0.01
+    clip_actions: 8.0
+    use_hip_actions: true
+    wheel_control: torque
+    wheel_torque_scale: 1.0
+    wheel_unpowered_steps: 0
+    lock_hips: false
+    mask_hip_actions: false
+    settle_steps: 40
+    settle_hip_positions:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    settle_hip_kp: 300.0
+    settle_hip_kd: 10.0
+    squat_pose_path: null
+    balance_assist: false
+    assist_kp: 15.0
+    assist_kd: 1.0
+    assist_scale_start: 1.0
+    assist_scale_end: 0.0
+    assist_anneal_steps: 28800
+    assist_cycle_steps: 0
+    assist_phases: 2
+    assist_apply_after_warmup: true
+    action_delay_max: 2
+    torque_scale_range: !!python/tuple
+    - 0.9
+    - 1.1
+    wheel_lr_scale_range: !!python/tuple
+    - 0.97
+    - 1.03
+    torque_lpf_tau_range: !!python/tuple
+    - 0.005
+    - 0.02
+    wheel_motor_model: true
+    wheel_coulomb_friction_range: !!python/tuple
+    - 0.05
+    - 0.075
+    wheel_static_friction_range: !!python/tuple
+    - 0.065
+    - 0.115
+    wheel_stiction_vel: 0.15
+    wheel_friction_smooth_vel: 0.25
+    wheel_no_load_vel: 59.78403930338785
+    wheel_backemf_knee_vel: 47.827231442710286
+events:
+  reset_root:
+    func: chassis_rl_lab.tasks.common.mdp.events:reset_root_fallen_directional
+    params:
+      pitch_range: !!python/tuple
+      - 0.24
+      - 0.34
+      phase_steps: 0
+      x_range: !!python/tuple
+      - -0.05
+      - 0.05
+      y_range: !!python/tuple
+      - -0.05
+      - 0.05
+      z_range: !!python/tuple
+      - -0.004
+      - 0.004
+      roll_range: !!python/tuple
+      - -0.05
+      - 0.05
+      yaw_range: !!python/tuple
+      - -0.1
+      - 0.1
+      velocity_range: !!python/tuple
+      - -0.05
+      - 0.05
+      asset_cfg:
+        name: robot
+        joint_names: null
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: false
+    mode: reset
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  reset_hips:
+    func: chassis_rl_lab.tasks.common.mdp.events:reset_hips_to_pose
+    params:
+      positions: !!python/tuple
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      noise: 0.01
+      asset_cfg:
+        name: robot
+        joint_names:
+        - left_front_hip
+        - left_back_hip
+        - right_front_hip
+        - right_back_hip
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: true
+    mode: reset
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  reset_wheels:
+    func: isaaclab.envs.mdp.events:reset_joints_by_offset
+    params:
+      position_range: !!python/tuple
+      - 0.0
+      - 0.0
+      velocity_range: !!python/tuple
+      - 0.0
+      - 0.0
+      asset_cfg:
+        name: robot
+        joint_names:
+        - wheel_left
+        - wheel_right
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: true
+    mode: reset
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  reset_closure:
+    func: chassis_rl_lab.tasks.common.mdp.events:reset_closure
+    params:
+      asset_cfg:
+        name: robot
+        joint_names:
+        - left_front_hip
+        - left_back_hip
+        - right_front_hip
+        - right_back_hip
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: true
+      knee_cfg:
+        name: robot
+        joint_names:
+        - left_front_knee
+        - left_back_knee
+        - right_front_knee
+        - right_back_knee
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: true
+      knee_margin: 0.01
+    mode: reset
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  reset_sensor_bias:
+    func: chassis_rl_lab.tasks.common.mdp.events:reset_sensor_bias
+    params:
+      gyro_bias_range: 0.01
+      tilt_bias_deg: 1.0
+    mode: reset
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  reset_height_command:
+    func: chassis_rl_lab.tasks.common.mdp.events:reset_height_command
+    params:
+      height_range: !!python/tuple
+      - 0.1717070043
+      - 0.1717070043
+      nominal: 0.1717070043
+      curriculum_steps: 0
+      curriculum_start_steps: 0
+    mode: reset
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  randomize_friction:
+    func: isaaclab.envs.mdp.events:randomize_rigid_body_material
+    params:
+      asset_cfg:
+        name: robot
+        joint_names: null
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: .*wheel.*
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: false
+      static_friction_range: !!python/tuple
+      - 0.3
+      - 1.2
+      dynamic_friction_range: !!python/tuple
+      - 0.3
+      - 1.2
+      restitution_range: !!python/tuple
+      - 0.0
+      - 0.05
+      num_buckets: 32
+      make_consistent: true
+    mode: startup
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  randomize_base_mass:
+    func: isaaclab.envs.mdp.events:randomize_rigid_body_mass
+    params:
+      asset_cfg:
+        name: robot
+        joint_names: null
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: base_link
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: false
+      mass_distribution_params: !!python/tuple
+      - -0.5
+      - 0.5
+      operation: add
+    mode: startup
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  randomize_actuator_gains:
+    func: isaaclab.envs.mdp.events:randomize_actuator_gains
+    params:
+      asset_cfg:
+        name: robot
+        joint_names: null
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: false
+      stiffness_distribution_params: !!python/tuple
+      - 0.8
+      - 1.2
+      damping_distribution_params: !!python/tuple
+      - 0.8
+      - 1.2
+      operation: scale
+    mode: startup
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  randomize_base_com:
+    func: isaaclab.envs.mdp.events:randomize_rigid_body_com
+    params:
+      asset_cfg:
+        name: robot
+        joint_names: null
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: base_link
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: false
+      com_range:
+        x: !!python/tuple
+        - -0.01
+        - 0.01
+        y: !!python/tuple
+        - -0.01
+        - 0.01
+        z: !!python/tuple
+        - -0.005
+        - 0.005
+    mode: startup
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  randomize_hip_joint_parameters:
+    func: isaaclab.envs.mdp.events:randomize_joint_parameters
+    params:
+      asset_cfg:
+        name: robot
+        joint_names:
+        - left_front_hip
+        - left_back_hip
+        - right_front_hip
+        - right_back_hip
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: true
+      friction_distribution_params: !!python/tuple
+      - 0.0
+      - 0.05
+      operation: abs
+    mode: startup
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  randomize_wheel_armature:
+    func: isaaclab.envs.mdp.events:randomize_joint_parameters
+    params:
+      asset_cfg:
+        name: robot
+        joint_names:
+        - wheel_left
+        - wheel_right
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: true
+      armature_distribution_params: !!python/tuple
+      - 0.9
+      - 1.1
+      operation: scale
+    mode: startup
+    interval_range_s: null
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  push_robot:
+    func: isaaclab.envs.mdp.events:push_by_setting_velocity
+    params:
+      velocity_range:
+        x: !!python/tuple
+        - -0.25
+        - 0.25
+        y: !!python/tuple
+        - -0.25
+        - 0.25
+        yaw: !!python/tuple
+        - -0.3
+        - 0.3
+      asset_cfg:
+        name: robot
+        joint_names: null
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: false
+    mode: interval
+    interval_range_s: !!python/tuple
+    - 1.5
+    - 3.0
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+  push_robot_strong:
+    func: isaaclab.envs.mdp.events:push_by_setting_velocity
+    params:
+      velocity_range:
+        x: !!python/tuple
+        - -0.45
+        - 0.45
+        y: !!python/tuple
+        - -0.45
+        - 0.45
+        yaw: !!python/tuple
+        - -0.5
+        - 0.5
+      asset_cfg:
+        name: robot
+        joint_names: null
+        joint_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        fixed_tendon_names: null
+        fixed_tendon_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        body_names: null
+        body_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        object_collection_names: null
+        object_collection_ids: !!python/object/apply:builtins.slice
+        - null
+        - null
+        - null
+        preserve_order: false
+    mode: interval
+    interval_range_s: !!python/tuple
+    - 6.0
+    - 10.0
+    is_global_time: false
+    resample_interval_on_reset: true
+    min_step_count_between_reset: 0
+rerender_on_reset: false
+num_rerenders_on_reset: 0
+wait_for_textures: true
+xr: null
+teleop_devices:
+  devices: {}
+isaac_teleop: null
+export_io_descriptors: false
+log_dir: /root/gpufree-data/chassis_rl_lab/logs/rsl_rl/chassis_rl_stand_up/2026-12-02_12-25-44_wheel_id_low_torque_p3
+video_recorders: []
+viewer:
+  eye: !!python/tuple
+  - 7.5
+  - 7.5
+  - 7.5
+  lookat: !!python/tuple
+  - 0.0
+  - 0.0
+  - 0.0
+  cam_prim_path: /OmniverseKit_Persp
+  resolution: !!python/tuple
+  - 1280
+  - 720
+  origin_type: world
+  env_index: 0
+  asset_name: null
+  body_name: null
+is_finite_horizon: false
+compute_final_obs: false
+episode_length_s: 20.0
+rewards:
+  alive:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:is_alive
+    params: {}
+    weight: 1.0
+  upright:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:upright
+    params:
+      denom: 0.02
+    weight: 2.0
+  tilt:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:tilt_l2
+    params: {}
+    weight: -3.0
+  pitch_progress:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:pitch_progress
+    params: {}
+    weight: -1.5
+  hip_symmetry:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:hip_symmetry_l2
+    params: {}
+    weight: -2.0
+  wheel_symmetry:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:wheel_symmetry_l2
+    params: {}
+    weight: -0.02
+  base_height_track:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:base_height_track
+    params:
+      sigma: 0.001
+    weight: 2.0
+  height_rate:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:height_rate_l2
+    params: {}
+    weight: -0.05
+  base_lin_vel:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:base_lin_vel_xy_l2
+    params: {}
+    weight: -1.0
+  base_ang_vel_xy:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:base_ang_vel_xy_l2
+    params: {}
+    weight: -0.1
+  yaw_rate:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:yaw_rate_l2
+    params: {}
+    weight: -0.3
+  dof_vel:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:dof_vel_l2
+    params: {}
+    weight: -0.0005
+  dof_acc:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:dof_acc_l2
+    params: {}
+    weight: -2.5e-07
+  torques:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:torques_l2
+    params: {}
+    weight: -0.0025
+  action_rate:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:action_rate_l2
+    params: {}
+    weight: -0.01
+  dof_pos_limits:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:dof_pos_limits
+    params: {}
+    weight: -1.0
+  terminating:
+    func: chassis_rl_lab.tasks.common.mdp.rewards:is_terminated
+    params: {}
+    weight: -200.0
+terminations:
+  time_out:
+    func: isaaclab.envs.mdp.terminations:time_out
+    params: {}
+    time_out: true
+  failed_to_recover:
+    func: chassis_rl_lab.tasks.common.mdp.terminations:failed_to_recover
+    params:
+      limit_rad: 0.5
+      grace_steps: 600
+    time_out: false
+  state_invalid:
+    func: chassis_rl_lab.tasks.common.mdp.terminations:state_invalid
+    params:
+      max_lin_vel: 30.0
+      max_ang_vel: 60.0
+      max_joint_vel: 200.0
+    time_out: false
+curriculum: null
+commands: null
+nominal_height: 0.17160745656417575
+fallen_pitch_range: !!python/tuple
+- 0.24
+- 0.34
+height_command_range: !!python/tuple
+- 0.172
+- 0.27
+target_base_height: 0.17560745656417576
+wheel_unpowered_steps: 0

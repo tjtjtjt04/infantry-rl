@@ -110,12 +110,62 @@ def selected_joint_ids(asset: Articulation, asset_cfg: SceneEntityCfg | None, or
     joint_ids = slice(None) if asset_cfg is None else asset_cfg.joint_ids
     if isinstance(joint_ids, slice):
         joint_ids, _ = asset.find_joints(list(order), preserve_order=True)
-    return list(joint_ids)
+    # 兼容 Isaac Lab 3.0：joint_ids 可能是 CUDA tensor，需转成纯 Python int 列表
+    return [int(i) for i in joint_ids]
 
 
 def _finite(t: torch.Tensor) -> torch.Tensor:
     """把 NaN/inf 替换成 0，保证观测永远是有限值。"""
     return torch.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+def _apply_obs_delay(env, key: str, value: torch.Tensor) -> torch.Tensor:
+    """按 episode 采样的观测延迟步数（1 步 = 10 ms @ 100 Hz）从环形缓冲区取出延迟后的观测。
+
+    仅当 ``reset_obs_delay`` 事件激活（``env._obs_delay_max > 0``）时生效；否则零开销直通。
+    同一控制步（相同 ``env.common_step_counter``）多次调用不会重复推进指针；
+    刚 reset 的 env 会用当前新状态回填整段历史槽位，避免开局读到零值或上一局残影。
+    """
+    max_d = int(getattr(env, "_obs_delay_max", 0))
+    delay_steps = getattr(env, "_obs_delay_steps", None)
+    if max_d <= 0 or delay_steps is None:
+        return value
+
+    buffers = getattr(env, "_obs_delay_buffers", None)
+    if buffers is None:
+        buffers = {}
+        env._obs_delay_buffers = buffers
+
+    n_envs, dim = value.shape[0], value.shape[-1]
+    slots = max_d + 1
+    cur_step = int(getattr(env, "common_step_counter", 0))
+    state = buffers.get(key)
+    if (
+        state is None
+        or state["buf"].shape != (n_envs, slots, dim)
+        or state["buf"].device != value.device
+    ):
+        state = {
+            "buf": value.unsqueeze(1).expand(n_envs, slots, dim).clone(),
+            "ptr": 0,
+            "last_step": cur_step,
+            "needs_fill": torch.zeros(n_envs, dtype=torch.bool, device=value.device),
+            "env_ar": torch.arange(n_envs, device=value.device),
+        }
+        buffers[key] = state
+    else:
+        if cur_step != state["last_step"]:
+            state["ptr"] = (state["ptr"] + 1) % slots
+            state["buf"][:, state["ptr"], :] = value
+            state["last_step"] = cur_step
+        if state["needs_fill"].any():
+            fill_ids = state["needs_fill"].nonzero(as_tuple=False).squeeze(-1)
+            state["buf"][fill_ids] = value[fill_ids].unsqueeze(1)
+            state["needs_fill"][fill_ids] = False
+
+    delay = delay_steps.clamp(0, max_d)
+    read_idx = (state["ptr"] - delay) % slots
+    return state["buf"][state["env_ar"], read_idx]
 
 
 # --------------------------------------------------------------------------- #
@@ -126,7 +176,8 @@ def hip_pos_rel(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> tor
     asset: Articulation = env.scene[asset_cfg.name]
     joint_ids = selected_joint_ids(asset, asset_cfg, HIP_ORDER)
     target = squat_targets(asset.device)["hips"].unsqueeze(0)
-    return _finite(asset.data.joint_pos[:, joint_ids] - target)
+    val = _finite(asset.data.joint_pos[:, joint_ids] - target)
+    return _apply_obs_delay(env, "hip_pos_rel", val)
 
 
 def knee_pos_rel(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
@@ -200,21 +251,22 @@ def actuated_dof_vel(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -
     asset: Articulation = env.scene[asset_cfg.name]
     hip_ids = selected_joint_ids(asset, asset_cfg, HIP_ORDER)
     wheel_ids = selected_joint_ids(asset, asset_cfg, WHEEL_ORDER)
-    return _finite(torch.cat([asset.data.joint_vel[:, hip_ids], asset.data.joint_vel[:, wheel_ids]], dim=-1))
+    val = _finite(torch.cat([asset.data.joint_vel[:, hip_ids], asset.data.joint_vel[:, wheel_ids]], dim=-1))
+    return _apply_obs_delay(env, "actuated_dof_vel", val)
 
 
 def imu_gyro(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """陀螺仪角速度（机体系）+ 每 episode 常数零偏（鲁棒性：IMU 零偏随机化）。"""
+    """陀螺仪角速度（机体系）+ 每 episode 常数零偏（鲁棒性：IMU 零偏 + 延迟随机化）。"""
     asset: Articulation = env.scene[asset_cfg.name]
     gyro = asset.data.root_ang_vel_b
     bias = getattr(env, "gyro_bias", None)
     if bias is not None:
         gyro = gyro + bias
-    return _finite(gyro)
+    return _apply_obs_delay(env, "imu_gyro", _finite(gyro))
 
 
 def imu_gravity(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """投影重力 + 每 episode 安装/零位倾角偏置（鲁棒性：IMU 安装误差随机化）。"""
+    """投影重力 + 每 episode 安装/零位倾角偏置（鲁棒性：IMU 安装误差 + 延迟随机化）。"""
     asset: Articulation = env.scene[asset_cfg.name]
     gravity = asset.data.projected_gravity_b
     bias = getattr(env, "tilt_bias", None)
@@ -223,4 +275,4 @@ def imu_gravity(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> tor
         offset[:, 0] = torch.sin(bias[:, 1])  # pitch 偏置
         offset[:, 1] = -torch.sin(bias[:, 0])  # roll 偏置
         gravity = torch.nn.functional.normalize(gravity + offset, dim=-1, eps=1.0e-6)
-    return _finite(gravity)
+    return _apply_obs_delay(env, "imu_gravity", _finite(gravity))

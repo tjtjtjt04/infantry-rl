@@ -44,6 +44,7 @@ __all__ = [
     "reset_height_command",
     "reset_root_fallen_directional",
     "reset_sensor_bias",
+    "reset_obs_delay",
 ]
 
 #: 每个 device 复用一个解算器（GPU 批量、内部无 python 循环）
@@ -270,3 +271,35 @@ def reset_sensor_bias(
     t = math.radians(float(tilt_bias_deg))
     env.gyro_bias[ids] = (torch.rand(n, 3, device=env.device) * 2.0 - 1.0) * g
     env.tilt_bias[ids] = (torch.rand(n, 2, device=env.device) * 2.0 - 1.0) * t
+
+
+def reset_obs_delay(
+    env,
+    env_ids,
+    delay_min: int = 1,
+    delay_max: int = 2,
+) -> None:
+    """reset 事件：为每个 episode 采样传感器观测延迟步数（控制步，1 步 = 10 ms @ 100 Hz）。
+
+    模拟真机 IMU（BMI088 + IIR 低通滤波相位滞后）与 CAN 反馈链路带来的 10~20 ms 观测延迟。
+    结果写入 ``env._obs_delay_steps`` 与 ``env._obs_delay_max``，并标记所有已分配的观测延迟
+    环形缓冲区在 reset 后首帧以新状态回填，避免开局读到零值或上一局残影。
+    """
+    ids = _as_env_ids(env, env_ids)
+    if ids.numel() == 0:
+        return
+    d_max = max(0, int(delay_max))
+    d_min = max(0, min(d_max, int(delay_min)))
+    env._obs_delay_max = d_max
+    if not hasattr(env, "_obs_delay_steps") or env._obs_delay_steps is None:
+        env._obs_delay_steps = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+    if d_max > 0:
+        env._obs_delay_steps[ids] = torch.randint(
+            d_min, d_max + 1, (ids.numel(),), device=env.device
+        )
+    else:
+        env._obs_delay_steps[ids] = 0
+    buffers = getattr(env, "_obs_delay_buffers", None)
+    if isinstance(buffers, dict):
+        for state in buffers.values():
+            state["needs_fill"][ids] = True

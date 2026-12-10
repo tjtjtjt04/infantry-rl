@@ -136,8 +136,13 @@ from rsl_rl.runners import OnPolicyRunner  # noqa: E402
 from isaaclab_rl.rsl_rl import (  # noqa: E402
     RslRlVecEnvWrapper,
     handle_deprecated_rsl_rl_cfg,
-    handle_deprecated_rsl_rl_checkpoint,
 )
+
+try:  # Isaac Lab 3.0 已移除 handle_deprecated_rsl_rl_checkpoint
+    from isaaclab_rl.rsl_rl import handle_deprecated_rsl_rl_checkpoint  # noqa: E402
+except ImportError:
+    def handle_deprecated_rsl_rl_checkpoint(path, *_args, **_kwargs):  # noqa: ANN001, ANN202
+        return path
 
 try:
     import chassis_rl_lab  # noqa: F401

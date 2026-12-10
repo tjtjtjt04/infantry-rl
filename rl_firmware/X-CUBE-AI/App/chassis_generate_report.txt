@@ -1,0 +1,213 @@
+ST Edge AI Core v2.2.0-20266 2adc00962
+Created date          : 2026-12-10 12:00:04
+Parameters            : generate --target stm32h7 --name chassis -m C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\policy.onnx --compression none --allocate-inputs --allocate-outputs --verbosity 1 -O time --workspace C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\ws --output C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out
+
+Exec/report summary (generate)
+-----------------------------------------------------------------------------------------------
+model file         :   C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\policy.onnx   
+type               :   onnx                                                                    
+c_name             :   chassis                                                                 
+compression        :   none                                                                    
+options            :   allocate-inputs, allocate-outputs                                       
+optimization       :   time                                                                    
+target/series      :   stm32h7                                                                 
+workspace dir      :   C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\ws            
+output dir         :   C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out           
+model_fmt          :   float                                                                   
+model_name         :   policy                                                                  
+model_hash         :   0x720eb649dbbef581f9037fe04335d230                                      
+params #           :   28,536 items (111.47 KiB)                                               
+-----------------------------------------------------------------------------------------------
+input 1/1          :   'obs', f32(1x25), 100 Bytes, activations                                
+output 1/1         :   'actions', f32(1x6), 24 Bytes, activations                              
+macc               :   32,156                                                                  
+weights (ro)       :   114,144 B (111.47 KiB) (1 segment)                                      
+activations (rw)   :   1,024 B (1024 B) (1 segment) *                                          
+ram (total)        :   1,024 B (1024 B) = 1,024 + 0 + 0                                        
+-----------------------------------------------------------------------------------------------
+(*) 'input'/'output' buffers are allocated in the activations buffer
+
+Model name - policy
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+m_id   layer (type,original)              oshape          param/size          macc   connected to   | c_size          c_macc             c_type             
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+1      mean (Placeholder, Sub)            [b:1,c:25]      25/100                                    |                 +25(+100.0%)       Eltwise/sub_[0]    
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+2      add (Placeholder, Div)             [b:1,c:25]      25/100                                    |                 +125(+100.0%)      Eltwise/div_[1]    
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+3      mlp_0_weight (Placeholder, Gemm)   [b:128,c:25]    3,200/12,800                              | +512(+4.0%)     +3,328(+100.0%)    Dense_[2]          
+       mlp_0_bias (Placeholder, Gemm)     [b:128]         128/512                                   | -512(-100.0%)                      
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+5      mlp_2_weight (Placeholder, Gemm)   [b:128,c:128]   16,384/65,536                             | +512(+0.8%)     +16,512(+100.0%)   Dense_[4]          
+       mlp_2_bias (Placeholder, Gemm)     [b:128]         128/512                                   | -512(-100.0%)                      
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+7      mlp_4_weight (Placeholder, Gemm)   [b:64,c:128]    8,192/32,768                              | +256(+0.8%)     +8,256(+100.0%)    Dense_[6]          
+       mlp_4_bias (Placeholder, Gemm)     [b:64]          64/256                                    | -256(-100.0%)                      
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+9      mlp_6_weight (Placeholder, Gemm)   [b:6,c:64]      384/1,536                                 | +24(+1.6%)      +390(+100.0%)      Dense_[o][8]       
+       mlp_6_bias (Placeholder, Gemm)     [b:6]           6/24                                      | -24(-100.0%)                       
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+0      obs (Input, )                      [b:1,c:25]                                                |                                    
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+1      sub (Eltwise, Sub)                 [b:1,c:25]                            25            obs   |                 -25(-100.0%)       
+                                                                                             mean   | 
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+2      div (Eltwise, Div)                 [b:1,c:25]                           125            sub   |                 -125(-100.0%)      
+                                                                                              add   | 
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+3      linear (Gemm, Gemm)                [b:1,c:128]                        3,328            div   |                 -3,328(-100.0%)    
+                                                                                     mlp_0_weight   | 
+                                                                                       mlp_0_bias   | 
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+4      val_5 (Nonlinearity, Elu)          [b:1,c:128]                        1,536         linear   |                 -128(-8.3%)        Nonlinearity_[3]   
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+5      linear_1 (Gemm, Gemm)              [b:1,c:128]                       16,512          val_5   |                 -16,512(-100.0%)   
+                                                                                     mlp_2_weight   | 
+                                                                                       mlp_2_bias   | 
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+6      val_9 (Nonlinearity, Elu)          [b:1,c:128]                        1,536       linear_1   |                 -128(-8.3%)        Nonlinearity_[5]   
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+7      linear_2 (Gemm, Gemm)              [b:1,c:64]                         8,256          val_9   |                 -8,256(-100.0%)    
+                                                                                     mlp_4_weight   | 
+                                                                                       mlp_4_bias   | 
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+8      val_13 (Nonlinearity, Elu)         [b:1,c:64]                           768       linear_2   |                 -64(-8.3%)         Nonlinearity_[7]   
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+9      actions (Gemm, Gemm)               [b:1,c:6]                            390         val_13   |                 -390(-100.0%)      
+                                                                                     mlp_6_weight   | 
+                                                                                       mlp_6_bias   | 
+------ ---------------------------------- --------------- --------------- -------- -------------- --- --------------- ------------------ ------------------ 
+model/c-model: macc=32,476/32,156 -320(-1.0%) weights=114,144/114,144  activations=--/1,024 io=--/0
+
+
+
+Generated C-graph summary
+------------------------------------------------------------------------------------------------------------------------
+model name            : policy
+c-name                : chassis
+c-node #              : 9
+c-array #             : 20
+activations size      : 1024 (1 segment)
+weights size          : 114144 (1 segment)
+macc                  : 32156
+inputs                : ['obs_output']
+outputs               : ['actions_output']
+
+C-Arrays (20)
+------ ------------------ ------------- ------------------------- ------------- --------- 
+c_id   name (*_array)     item/size     domain/mem-pool           c-type        comment   
+------ ------------------ ------------- ------------------------- ------------- --------- 
+0      actions_bias       6/24          weights/weights           const float             
+1      actions_output     6/24          activations/**default**   float         /output   
+2      actions_weights    384/1536      weights/weights           const float             
+3      add                25/100        weights/weights           const float             
+4      div_output         25/100        activations/**default**   float                   
+5      linear_1_bias      128/512       weights/weights           const float             
+6      linear_1_output    128/512       activations/**default**   float                   
+7      linear_1_weights   16384/65536   weights/weights           const float             
+8      linear_2_bias      64/256        weights/weights           const float             
+9      linear_2_output    64/256        activations/**default**   float                   
+10     linear_2_weights   8192/32768    weights/weights           const float             
+11     linear_bias        128/512       weights/weights           const float             
+12     linear_output      128/512       activations/**default**   float                   
+13     linear_weights     3200/12800    weights/weights           const float             
+14     mean               25/100        weights/weights           const float             
+15     obs_output         25/100        activations/**default**   float         /input    
+16     sub_output         25/100        activations/**default**   float                   
+17     val_13_output      64/256        activations/**default**   float                   
+18     val_5_output       128/512       activations/**default**   float                   
+19     val_9_output       128/512       activations/**default**   float                   
+------ ------------------ ------------- ------------------------- ------------- --------- 
+
+C-Layers (9)
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+c_id   name (*_layer)   id   layer_type      macc    rom     tensors               shape (array id)   
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+0      sub              1    Eltwise/sub     25      100     I: obs_output         f32(1x25) (15)     
+                                                             W: mean               f32(25) (14)       
+                                                             O: sub_output         f32(1x25) (16)     
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+1      div              2    Eltwise/div     125     100     I: sub_output         f32(1x25) (16)     
+                                                             W: add                f32(25) (3)        
+                                                             O: div_output         f32(1x25) (4)      
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+2      linear           3    Dense           3328    13312   I: div_output         f32(1x25) (4)      
+                                                             W: linear_weights     f32(128x25) (13)   
+                                                             W: linear_bias        f32(128) (11)      
+                                                             O: linear_output      f32(1x128) (12)    
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+3      val_5            4    Nonlinearity    1408    0       I: linear_output      f32(1x128) (12)    
+                                                             O: val_5_output       f32(1x128) (18)    
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+4      linear_1         5    Dense           16512   66048   I: val_5_output       f32(1x128) (18)    
+                                                             W: linear_1_weights   f32(128x128) (7)   
+                                                             W: linear_1_bias      f32(128) (5)       
+                                                             O: linear_1_output    f32(1x128) (6)     
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+5      val_9            6    Nonlinearity    1408    0       I: linear_1_output    f32(1x128) (6)     
+                                                             O: val_9_output       f32(1x128) (19)    
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+6      linear_2         7    Dense           8256    33024   I: val_9_output       f32(1x128) (19)    
+                                                             W: linear_2_weights   f32(64x128) (10)   
+                                                             W: linear_2_bias      f32(64) (8)        
+                                                             O: linear_2_output    f32(1x64) (9)      
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+7      val_13           8    Nonlinearity    704     0       I: linear_2_output    f32(1x64) (9)      
+                                                             O: val_13_output      f32(1x64) (17)     
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+8      actions          9    Dense           390     1560    I: val_13_output      f32(1x64) (17)     
+                                                             W: actions_weights    f32(6x64) (2)      
+                                                             W: actions_bias       f32(6) (0)         
+                                                             O: actions_output     f32(1x6) (1)       
+------ ---------------- ---- --------------- ------- ------- --------------------- ------------------ 
+
+
+
+Number of operations per c-layer
+------- ------ ----------------------- -------- -------------- 
+c_id    m_id   name (type)                  #op           type 
+------- ------ ----------------------- -------- -------------- 
+0       1      sub (Eltwise/sub)             25     op_f32_f32 
+1       2      div (Eltwise/div)            125     op_f32_f32 
+2       3      linear (Dense)             3,328   smul_f32_f32 
+3       4      val_5 (Nonlinearity)       1,408     op_f32_f32 
+4       5      linear_1 (Dense)          16,512   smul_f32_f32 
+5       6      val_9 (Nonlinearity)       1,408     op_f32_f32 
+6       7      linear_2 (Dense)           8,256   smul_f32_f32 
+7       8      val_13 (Nonlinearity)        704     op_f32_f32 
+8       9      actions (Dense)              390   smul_f32_f32 
+------- ------ ----------------------- -------- -------------- 
+total                                    32,156 
+
+Number of operation types
+---------------- -------- ----------- 
+operation type          #           % 
+---------------- -------- ----------- 
+op_f32_f32          3,670       11.4% 
+smul_f32_f32       28,486       88.6% 
+
+Complexity report (model)
+------ -------------- ------------------------- ------------------------- ------ 
+m_id   name           c_macc                    c_rom                     c_id   
+------ -------------- ------------------------- ------------------------- ------ 
+1      mean           |                  0.1%   |                  0.1%   [0]    
+2      add            |                  0.4%   |                  0.1%   [1]    
+3      mlp_0_weight   ||||              10.3%   ||||              11.7%   [2]    
+5      mlp_2_weight   ||||||||||||||||  51.3%   ||||||||||||||||  57.9%   [4]    
+7      mlp_4_weight   ||||||||          25.7%   ||||||||          28.9%   [6]    
+9      mlp_6_weight   |                  1.2%   |                  1.4%   [8]    
+4      val_5          ||                 4.4%   |                  0.0%   [3]    
+6      val_9          ||                 4.4%   |                  0.0%   [5]    
+8      val_13         |                  2.2%   |                  0.0%   [7]    
+------ -------------- ------------------------- ------------------------- ------ 
+macc=32,156 weights=114,144 act=1,024 ram_io=0
+
+Generated files (7)
+------------------------------------------------------------------------------------- 
+C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out\chassis_data_params.h   
+C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out\chassis_data_params.c   
+C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out\chassis_data.h          
+C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out\chassis_data.c          
+C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out\chassis_config.h        
+C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out\chassis.h               
+C:\Users\leolee\AppData\Local\Temp\stedgeai_chassis_18386\out\chassis.c               

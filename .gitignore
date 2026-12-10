@@ -1,1 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Isaac Sim / USD / large mesh intermediates
 *.usd
+*.usda
+*.usdc
+*.obj
+
+# Training raw logs & snapshots
+chassis_rl_lab/logs/
+chassis_rl_lab/data/
+*.tfevents*
+
+# Firmware build artifacts
+rl_firmware/build/
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.d
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.settings/

@@ -52,7 +52,10 @@ from chassis_rl_lab.robots.chassis_rl_cfg import (
     HIP_ACTION_SCALE,
     HIP_EFFORT_LIMIT,
     WHEEL_ACTION_SCALE,
+    WHEEL_BACKEMF_KNEE_VEL,
+    WHEEL_COULOMB_FRICTION,
     WHEEL_EFFORT_LIMIT,
+    WHEEL_STATIC_FRICTION,
     WHEEL_VELOCITY_LIMIT,
 )
 
@@ -92,6 +95,9 @@ class ChassisWheelLegAction(ActionTerm):
             raise RuntimeError(f"knee 关节解析顺序不一致: {self._knee_names}")
         if list(self._wheel_names) != list(self.cfg.wheel_joint_names):
             raise RuntimeError(f"wheel 关节解析顺序不一致: {self._wheel_names}")
+        self._hip_ids = [int(i) for i in self._hip_ids]
+        self._knee_ids = [int(i) for i in self._knee_ids]
+        self._wheel_ids = [int(i) for i in self._wheel_ids]
         self._num_hips = len(self._hip_ids)
         self._num_knees = len(self._knee_ids)
         self._num_wheels = len(self._wheel_ids)
@@ -192,7 +198,12 @@ class ChassisWheelLegAction(ActionTerm):
 
         # ---- 鲁棒性：动作延迟 / 力矩缩放 / 力矩一阶低通（模拟电机与信号链的非理想特性） ---- #
         self._dt = float(env.step_dt)
+        # apply_actions() 在每个物理子步（200 Hz）调用，LPF 必须用 physics_dt 而非 step_dt
+        self._sim_dt = float(getattr(env, "physics_dt", env.step_dt))
         self._action_delay_max = max(0, int(getattr(self.cfg, "action_delay_max", 0)))
+        self._action_delay_min = max(
+            0, min(self._action_delay_max, int(getattr(self.cfg, "action_delay_min", 0)))
+        )
         self._action_delay = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self._action_history = (
             torch.zeros(
@@ -205,13 +216,63 @@ class ChassisWheelLegAction(ActionTerm):
         self._torque_scale_range = tuple(
             float(v) for v in getattr(self.cfg, "torque_scale_range", (1.0, 1.0))
         )
+        self._wheel_lr_scale_range = tuple(
+            float(v) for v in getattr(self.cfg, "wheel_lr_scale_range", (1.0, 1.0))
+        )
         self._torque_scale = torch.ones(self.num_envs, 1, device=self.device)
+        self._wheel_torque_scale = torch.ones(self.num_envs, self._num_wheels, device=self.device)
         self._torque_lpf_tau_range = tuple(
             float(v) for v in getattr(self.cfg, "torque_lpf_tau_range", (0.0, 0.0))
         )
         self._torque_lpf_tau = torch.zeros(self.num_envs, 1, device=self.device)
         self._hip_tau_filt = torch.zeros(self.num_envs, self._num_hips, device=self.device)
         self._wheel_tau_filt = torch.zeros(self.num_envs, self._num_wheels, device=self.device)
+
+        # ---- 轮电机实测非线性模型（库仑动摩擦 + 静摩擦起动死区 + 反电动势速度-力矩包络） ---- #
+        self._wheel_motor_model = bool(getattr(self.cfg, "wheel_motor_model", False))
+        self._wheel_coulomb_range = tuple(
+            float(v)
+            for v in getattr(
+                self.cfg,
+                "wheel_coulomb_friction_range",
+                (WHEEL_COULOMB_FRICTION, WHEEL_COULOMB_FRICTION),
+            )
+        )
+        self._wheel_static_range = tuple(
+            float(v)
+            for v in getattr(
+                self.cfg,
+                "wheel_static_friction_range",
+                (WHEEL_STATIC_FRICTION, WHEEL_STATIC_FRICTION),
+            )
+        )
+        self._wheel_coulomb = torch.full(
+            (self.num_envs, self._num_wheels), WHEEL_COULOMB_FRICTION, device=self.device
+        )
+        self._wheel_static = torch.full(
+            (self.num_envs, self._num_wheels), WHEEL_STATIC_FRICTION, device=self.device
+        )
+        self._wheel_stiction_vel = float(getattr(self.cfg, "wheel_stiction_vel", 0.15))
+        self._wheel_friction_smooth_vel = float(
+            getattr(self.cfg, "wheel_friction_smooth_vel", 0.25)
+        )
+        self._wheel_no_load_vel = float(
+            getattr(self.cfg, "wheel_no_load_vel", WHEEL_VELOCITY_LIMIT)
+        )
+        self._wheel_backemf_knee_vel = float(
+            getattr(self.cfg, "wheel_backemf_knee_vel", WHEEL_BACKEMF_KNEE_VEL)
+        )
+        # 轮减速箱回程齿隙（backlash）状态：每 env 每轮独立随机半隙 [rad]
+        self._wheel_backlash_range = tuple(
+            float(v) for v in getattr(self.cfg, "wheel_backlash_range", (0.0, 0.0))
+        )
+        self._wheel_backlash_damping = float(getattr(self.cfg, "wheel_backlash_damping", 0.15))
+        self._wheel_backlash_half = torch.zeros(
+            (self.num_envs, self._num_wheels), device=self.device
+        )
+        self._wheel_backlash_play = torch.zeros(
+            (self.num_envs, self._num_wheels), device=self.device
+        )
 
     # ------------------------------------------------------------------ #
     # 关节限位
@@ -388,9 +449,11 @@ class ChassisWheelLegAction(ActionTerm):
                 torques = torch.where(
                     self._settling.unsqueeze(-1), torch.zeros_like(torques), torques
                 )
-            # 鲁棒性：力矩缩放 + 一阶低通（模拟电机响应滞后/力矩误差）
-            torques = self._shape_torque(torques, self._wheel_tau_filt)
+            # 鲁棒性：力矩缩放（含左右轮独立微差）+ 一阶低通（在电磁力矩侧滤波，不把摩擦卷进电流环）
+            torques = self._shape_torque(torques, self._wheel_tau_filt, scale=self._wheel_torque_scale)
             self._wheel_tau_filt = torques.detach()
+            if self._wheel_motor_model:
+                torques = self._apply_wheel_motor_model(torques)
             self._asset.set_joint_effort_target(torques, joint_ids=self._wheel_ids)
         # 髋关节写目标的条件：
         # - mask_hip_actions=True（阶段1"只学轮平衡"）：忽略策略髋动作，髋位置目标固定 squat（PD 保持）；
@@ -468,18 +531,83 @@ class ChassisWheelLegAction(ActionTerm):
         total = self._wheel_torques + tau
         return torch.clamp(total, -WHEEL_EFFORT_LIMIT, WHEEL_EFFORT_LIMIT)
 
-    def _shape_torque(self, cmd: torch.Tensor, filt: torch.Tensor) -> torch.Tensor:
+    def _shape_torque(
+        self, cmd: torch.Tensor, filt: torch.Tensor, scale: torch.Tensor | None = None
+    ) -> torch.Tensor:
         """鲁棒性：力矩缩放（每 env 随机）+ 一阶低通滤波（每 env 随机时间常数）。
 
         - ``torque_scale_range`` 模拟电机力矩标定误差（如 ±10%）；
-        - ``torque_lpf_tau_range`` 模拟电机/驱动响应滞后：``filt += dt/tau * (cmd - filt)``。
+        - ``torque_lpf_tau_range`` 模拟电机/驱动响应滞后：``filt += sim_dt/tau * (cmd - filt)``。
         """
-        if self._torque_scale_range != (1.0, 1.0):
-            cmd = cmd * self._torque_scale
+        if scale is None:
+            scale = self._torque_scale
+        if self._torque_scale_range != (1.0, 1.0) or self._wheel_lr_scale_range != (1.0, 1.0):
+            cmd = cmd * scale
         if float(self._torque_lpf_tau.max()) > 0.0:
-            alpha = self._dt / (self._torque_lpf_tau + 1.0e-6)
+            alpha = torch.where(
+                self._torque_lpf_tau > 1.0e-6,
+                torch.clamp(self._sim_dt / (self._torque_lpf_tau + 1.0e-6), 0.0, 1.0),
+                torch.ones_like(self._torque_lpf_tau),
+            )
             cmd = filt + alpha * (cmd - filt)
         return cmd
+
+    def _apply_wheel_motor_model(self, torques: torch.Tensor) -> torch.Tensor:
+        """M3508 + C620（268/17 减速）实测轮电机非线性模型（参数见 最终结论.md）。
+
+        1. **24 V 反电动势/速度-力矩包络**：轮速逼近空载上限 ``wheel_no_load_vel``（59.78 rad/s）时，
+           同向驱动力矩线性衰减至 0，反向制动仍保留全额 ±4.92 Nm；
+        2. **静摩擦起动死区 > 动库仑摩擦**：静止附近（``|ω| < wheel_stiction_vel``）指令力矩不超过
+           ``τ_s`` 时保持死区（净驱动力矩为 0）；破静摩擦后及运动中叠加平滑库仑摩擦
+           ``−τ_c·tanh(ω / v_smooth)``（粘滞阻尼 ``b_w`` 与电枢惯量 ``armature`` 由 PhysX 隐式求解）。
+        """
+        vel = torch.nan_to_num(
+            self._asset.data.joint_vel[:, self._wheel_ids], nan=0.0, posinf=0.0, neginf=0.0
+        )
+
+        # 1) 反电动势速度-力矩包络（仅限制与当前转速同向的驱动力矩，不削弱反向制动）
+        span = max(self._wheel_no_load_vel - self._wheel_backemf_knee_vel, 1.0e-3)
+        tau_hi = torch.clamp(
+            WHEEL_EFFORT_LIMIT * (self._wheel_no_load_vel - vel) / span,
+            0.0,
+            WHEEL_EFFORT_LIMIT,
+        )
+        tau_lo = -torch.clamp(
+            WHEEL_EFFORT_LIMIT * (self._wheel_no_load_vel + vel) / span,
+            0.0,
+            WHEEL_EFFORT_LIMIT,
+        )
+        torques = torch.clamp(torques, tau_lo, tau_hi)
+
+        # 2) 静摩擦死区 + 动库仑摩擦（平滑 tanh 避免 200 Hz 显式积分在 ω=0 附近抖振）
+        at_rest = vel.abs() < self._wheel_stiction_vel
+        stuck = at_rest & (torques.abs() <= self._wheel_static)
+        tau_moving = torques - self._wheel_coulomb * torch.tanh(
+            vel / max(self._wheel_friction_smooth_vel, 1.0e-3)
+        )
+        tau_breakaway = torques - self._wheel_coulomb * torch.sign(torques)
+        net_tau = torch.where(
+            at_rest,
+            torch.where(stuck, torch.zeros_like(torques), tau_breakaway),
+            tau_moving,
+        )
+
+        # 3) 轮减速箱回程齿隙（backlash）：力矩换向穿过齿隙空程期间传递力矩为 0，贴齿后全额传递
+        if self._wheel_backlash_range[1] > 0.0:
+            half = self._wheel_backlash_half
+            has_gap = half > 1.0e-6
+            b_slack = max(self._wheel_backlash_damping, 1.0e-3)
+            play_next = self._wheel_backlash_play + (net_tau / b_slack) * self._sim_dt
+            engaged_pos = (net_tau > 0.0) & (play_next >= half)
+            engaged_neg = (net_tau < 0.0) & (play_next <= -half)
+            engaged = (~has_gap) | engaged_pos | engaged_neg
+            self._wheel_backlash_play = torch.where(
+                has_gap,
+                torch.clamp(play_next, -half, half),
+                torch.zeros_like(play_next),
+            )
+            net_tau = torch.where(engaged, net_tau, torch.zeros_like(net_tau))
+        return net_tau
 
     def reset(self, env_ids: Sequence[int] | slice | None = None) -> None:
         """重置时把闭链解、目标恢复成 squat 姿态（事件会再把关节状态写成一致值）。"""
@@ -506,7 +634,7 @@ class ChassisWheelLegAction(ActionTerm):
         n_ids = ids.numel()
         if self._action_delay_max > 0:
             self._action_delay[ids] = torch.randint(
-                0, self._action_delay_max + 1, (n_ids,), device=self.device
+                self._action_delay_min, self._action_delay_max + 1, (n_ids,), device=self.device
             )
             if self._action_history is not None:
                 self._action_history[ids] = 0.0
@@ -515,11 +643,44 @@ class ChassisWheelLegAction(ActionTerm):
             self._torque_scale[ids] = scale_lo + (scale_hi - scale_lo) * torch.rand(
                 n_ids, 1, device=self.device
             )
+        else:
+            self._torque_scale[ids] = 1.0
+        lr_lo, lr_hi = self._wheel_lr_scale_range
+        if lr_lo != 1.0 or lr_hi != 1.0:
+            lr_diff = lr_lo + (lr_hi - lr_lo) * torch.rand(
+                n_ids, self._num_wheels, device=self.device
+            )
+        else:
+            lr_diff = torch.ones(n_ids, self._num_wheels, device=self.device)
+        self._wheel_torque_scale[ids] = self._torque_scale[ids] * lr_diff
+
+        if self._wheel_motor_model:
+            c_lo, c_hi = self._wheel_coulomb_range
+            s_lo, s_hi = self._wheel_static_range
+            coulomb = c_lo + (c_hi - c_lo) * torch.rand(
+                n_ids, self._num_wheels, device=self.device
+            )
+            static = s_lo + (s_hi - s_lo) * torch.rand(
+                n_ids, self._num_wheels, device=self.device
+            )
+            self._wheel_coulomb[ids] = coulomb
+            self._wheel_static[ids] = torch.maximum(static, coulomb)
+            bl_lo, bl_hi = self._wheel_backlash_range
+            if bl_hi > 0.0:
+                base_bl = bl_lo + (bl_hi - bl_lo) * torch.rand(n_ids, 1, device=self.device)
+                lr_jit = 0.90 + 0.20 * torch.rand(n_ids, self._num_wheels, device=self.device)
+                self._wheel_backlash_half[ids] = base_bl * lr_jit
+            else:
+                self._wheel_backlash_half[ids] = 0.0
+            self._wheel_backlash_play[ids] = 0.0
+
         tau_lo, tau_hi = self._torque_lpf_tau_range
         if tau_hi > 0.0:
             self._torque_lpf_tau[ids] = tau_lo + (tau_hi - tau_lo) * torch.rand(
                 n_ids, 1, device=self.device
             )
+        else:
+            self._torque_lpf_tau[ids] = 0.0
         self._hip_tau_filt[ids] = 0.0
         self._wheel_tau_filt[ids] = 0.0
 
@@ -661,15 +822,55 @@ class ChassisWheelLegActionCfg(ActionTermCfg):
     """True = 前 wheel_unpowered_steps 步（自然倒地阶段）不施加辅助，保持自然倒地过程。"""
 
     # ---- 鲁棒性：动作延迟 / 力矩缩放 / 力矩一阶低通（模拟电机与信号链非理想特性）---- #
+    action_delay_min: int = 0
+    """动作延迟最小步数（控制步）：每 env 在 reset 时随机 [action_delay_min, action_delay_max]；0 = 允许无延迟。"""
+
     action_delay_max: int = 0
-    """动作延迟最大步数（控制步）：每 env 在 reset 时随机 0~该值；0 = 无延迟。
-    模拟真机的总线/控制周期延迟（1~2 步 = 20~40 ms）。"""
+    """动作延迟最大步数（控制步）：每 env 在 reset 时随机 [action_delay_min, action_delay_max]；0 = 无延迟。
+    模拟真机的总线/控制周期延迟（1~2 步 = 10~20 ms @ 100 Hz）。"""
 
     torque_scale_range: tuple[float, float] = (1.0, 1.0)
     """执行器力矩缩放范围（每 env 在 reset 时随机），模拟电机力矩误差/标定误差。"""
 
+    wheel_lr_scale_range: tuple[float, float] = (1.0, 1.0)
+    """左右轮独立力矩增益微差范围（每 env 每轮独立采样，乘在 torque_scale 上，模拟左右个体差异）。"""
+
     torque_lpf_tau_range: tuple[float, float] = (0.0, 0.0)
     """力矩一阶低通时间常数范围 [s]（每 env 在 reset 时随机），模拟电机/驱动响应滞后。"""
+
+    # ---- 轮电机实测非线性模型（参数辨识 最终结论.md：库仑动摩擦 + 静摩擦死区 + 反电动势包络）---- #
+    wheel_motor_model: bool = False
+    """是否启用 M3508+C620 实测轮电机非线性模型（仅 wheel_control='torque' 生效）。"""
+
+    wheel_coulomb_friction_range: tuple[float, float] = (
+        WHEEL_COULOMB_FRICTION,
+        WHEEL_COULOMB_FRICTION,
+    )
+    """轮侧动库仑摩擦 τc_w 随机范围 [Nm]（实测左 0.0644 / 右 0.0568 Nm）。"""
+
+    wheel_static_friction_range: tuple[float, float] = (
+        WHEEL_STATIC_FRICTION,
+        WHEEL_STATIC_FRICTION,
+    )
+    """轮侧静摩擦起动死区 τs_w 随机范围 [Nm]（实测 0.18~0.27 A 部分起动，≥0.46 A 全起动）。"""
+
+    wheel_stiction_vel: float = 0.15
+    """静摩擦起动死区判定的轮速阈值 [rad/s]（|ω| 低于此值时需克服 τs_w 才能起动）。"""
+
+    wheel_friction_smooth_vel: float = 0.25
+    """动库仑摩擦 tanh(ω / v_smooth) 平滑速度尺度 [rad/s]（防止 200 Hz 下 ω=0 抖振）。"""
+
+    wheel_no_load_vel: float = WHEEL_VELOCITY_LIMIT
+    """轮侧空载转速上限 [rad/s]（9000 rpm / (268/17) ≈ 59.784 rad/s）。"""
+
+    wheel_backemf_knee_vel: float = WHEEL_BACKEMF_KNEE_VEL
+    """24 V 反电动势开始限制满流力矩的拐点轮速 [rad/s]（约 80% 空载转速）。"""
+
+    wheel_backlash_range: tuple[float, float] = (0.0, 0.0)
+    """轮减速箱回程齿隙半隙随机范围 [rad]（每 env 每轮独立采样；0 = 无齿隙；如 (0.008, 0.030) ≈ 总齿隙 0.9°~3.4°）。"""
+
+    wheel_backlash_damping: float = 0.15
+    """穿过齿隙空程时的等效阻尼尺度 [Nm/(rad/s)]（决定换向过空程的时间常数）。"""
 
 
 __all__ = ["ChassisWheelLegAction", "ChassisWheelLegActionCfg"]

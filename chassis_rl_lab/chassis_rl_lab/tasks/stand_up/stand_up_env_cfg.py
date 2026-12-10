@@ -49,7 +49,13 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 
 from chassis_rl_lab.kinematics import HIP_ORDER, KNEE_ORDER, WHEEL_ORDER, load_squat_pose
-from chassis_rl_lab.robots.chassis_rl_cfg import CHASSIS_RL_CFG, SQUAT_BASE_HEIGHT
+from chassis_rl_lab.robots.chassis_rl_cfg import (
+    CHASSIS_RL_CFG,
+    SQUAT_BASE_HEIGHT,
+    WHEEL_COULOMB_FRICTION,
+    WHEEL_STATIC_FRICTION,
+    WHEEL_VISCOUS_DAMPING,
+)
 from chassis_rl_lab.tasks.common import mdp
 from chassis_rl_lab.tasks.common.mdp.actions import ChassisWheelLegActionCfg
 from chassis_rl_lab.tasks.common.mdp.sensor_noise import ACC_NOISE_CFG, GYRO_NOISE_CFG
@@ -64,14 +70,14 @@ def _joint_cfg(order) -> SceneEntityCfg:
 NOMINAL_HEIGHT: float = SQUAT_BASE_HEIGHT - 0.004
 #: **腿长最短**的 hip 姿态：机械收回端 q=0（CAD 姿态；关节限位下限端，squat 距它仅 0.035 rad）
 RETRACTED_HIPS: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
-#: 腿长最短时的 base 高度 [m]（运动学：0.171707）
-RETRACTED_BASE_HEIGHT: float = 0.1717070043
+#: 腿长最短时的 base 高度 [m]（新版无裁判系统 URDF 运动学：0.167660）
+RETRACTED_BASE_HEIGHT: float = 0.167660215
 #: 倒地起始姿态的 pitch 范围 [rad]（≈14~19°，实测"歪着靠在腿上"的稳定姿态）
 FALLEN_PITCH_RANGE: tuple[float, float] = (0.24, 0.34)
 #: 目标高度指令范围 [m]：
-#: - 下限 = 腿长最短（收回端）0.1717 m；
-#: - 上限 0.270 m 对应髋伸展 ~0.60 rad（运动学最高 0.2825 m @ 0.66 rad，再大闭链换分支）。
-HEIGHT_COMMAND_RANGE: tuple[float, float] = (0.172, 0.270)
+#: - 下限 = 腿长最短（收回端）0.1677 m；
+#: - 上限 0.266 m 对应髋伸展 ~0.60 rad（新版 base_link 原点相对髋轴上移 4.05 mm，整体同步下移 4 mm）。
+HEIGHT_COMMAND_RANGE: tuple[float, float] = (0.168, 0.266)
 #: 高度指令 curriculum 长度 [全局控制步]：前期从名义高度逐步放开到完整范围
 #: （0 = 不启用 curriculum，直接随机；48 步/iter ⇒ 1500 iter ≈ 72000）。
 #: 范围从 0.19 扩到 0.27 后拉长 curriculum，且配合高度误差惩罚，避免策略"站最低、忽略指令"。
@@ -108,7 +114,9 @@ class SceneCfg(InteractiveSceneCfg):
         init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, 0.0)),
     )
 
-    # 阶段2：hips 纯力矩（stiffness=0）+ 被动阻尼 2.0；wheels 0/0；knee 保持默认 PD
+    # 阶段2：hips 纯力矩（stiffness=0）+ 被动阻尼 2.0；
+    # wheels 纯力矩 + 实测粘滞阻尼 b_w=0.002314（电枢惯量 armature=0.00410 继承自 CHASSIS_RL_CFG）；
+    # knee 保持默认 PD
     robot = CHASSIS_RL_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Robot",
         init_state=CHASSIS_RL_CFG.init_state.replace(pos=(0.0, 0.0, RETRACTED_BASE_HEIGHT)),
@@ -116,7 +124,10 @@ class SceneCfg(InteractiveSceneCfg):
             **CHASSIS_RL_CFG.actuators,
             # 髋：纯力矩 + 被动阻尼（等效电机反电动势；阻尼=0 时腿塌陷会"弹飞"）
             "hips": CHASSIS_RL_CFG.actuators["hips"].replace(stiffness=0.0, damping=2.0),
-            "wheels": CHASSIS_RL_CFG.actuators["wheels"].replace(stiffness=0.0, damping=0.0),
+            # 轮：纯力矩 + 辨识粘滞阻尼 b_w（PhysX 隐式求解，randomize_actuator_gains 同步 ±20% 覆盖温漂）
+            "wheels": CHASSIS_RL_CFG.actuators["wheels"].replace(
+                stiffness=0.0, damping=WHEEL_VISCOUS_DAMPING
+            ),
         },
     )
 
@@ -128,14 +139,16 @@ class SceneCfg(InteractiveSceneCfg):
 
 @configclass
 class SceneCfgHipLocked(SceneCfg):
-    """**阶段1 场景**：髋关节用默认 PD（300/10）锁在 squat 姿态；wheels 纯力矩。"""
+    """**阶段1 场景**：髋关节用默认 PD（300/10）锁在 squat 姿态；wheels 纯力矩 + 辨识粘滞阻尼/电枢。"""
 
     robot = CHASSIS_RL_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Robot",
         init_state=CHASSIS_RL_CFG.init_state.replace(pos=(0.0, 0.0, NOMINAL_HEIGHT)),
         actuators={
             **CHASSIS_RL_CFG.actuators,
-            "wheels": CHASSIS_RL_CFG.actuators["wheels"].replace(stiffness=0.0, damping=0.0),
+            "wheels": CHASSIS_RL_CFG.actuators["wheels"].replace(
+                stiffness=0.0, damping=WHEEL_VISCOUS_DAMPING
+            ),
         },
     )
 
@@ -169,10 +182,20 @@ class ActionsCfg:
         assist_cycle_steps=CURRICULUM_PHASE_STEPS,
         assist_phases=2,
         assist_apply_after_warmup=True,
-        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=4,
+        # 鲁棒性 + 实测轮电机模型（最终结论.md，忽略不准确的线性 K，仅使用物理量 J/b/τc/τs）：
+        # - 动作延迟 1~2 步（10~20 ms @ 100 Hz，覆盖 STM32+CAN+C620 实测链路延迟）
+        # - 力矩缩放 ±10%（覆盖 ±10% 系统误差）× 左右轮独立微差 ±3%（模拟左右电机/电调个体差）
+        # - 力矩一阶低通 5~20 ms（physics_dt 口径，贴近真实电流环响应）
+        # - 轮侧动库仑摩擦 0.050~0.075 Nm（实测 L 0.0644 / R 0.0568）
+        # - 轮侧静摩擦起动死区 0.065~0.115 Nm（实测 0.23~0.46 A 起动区间）
+        action_delay_min=1,
+        action_delay_max=2,
         torque_scale_range=(0.9, 1.1),
-        torque_lpf_tau_range=(0.02, 0.05),
+        wheel_lr_scale_range=(0.97, 1.03),
+        torque_lpf_tau_range=(0.005, 0.020),
+        wheel_motor_model=True,
+        wheel_coulomb_friction_range=(0.050, 0.075),
+        wheel_static_friction_range=(0.065, 0.115),
     )
 
 
@@ -198,10 +221,15 @@ class ActionsCfgStage2:
         settle_hip_kd=10.0,
         # 阶段1 已学会轮平衡，阶段2 不再重新施加辅助
         balance_assist=False,
-        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=4,
+        # 鲁棒性 + 实测轮电机模型（与阶段1 一致）
+        action_delay_min=1,
+        action_delay_max=2,
         torque_scale_range=(0.9, 1.1),
-        torque_lpf_tau_range=(0.02, 0.05),
+        wheel_lr_scale_range=(0.97, 1.03),
+        torque_lpf_tau_range=(0.005, 0.020),
+        wheel_motor_model=True,
+        wheel_coulomb_friction_range=(0.050, 0.075),
+        wheel_static_friction_range=(0.065, 0.115),
     )
 
 
@@ -301,6 +329,14 @@ class EventCfg:
         params={"gyro_bias_range": 0.01, "tilt_bias_deg": 1.0},
     )
 
+    # 5b) 观测延迟随机化：每 episode 采样 1~2 步（10~20 ms @ 100 Hz），
+    #     覆盖 IMU IIR 低通滤波相位滞后 + CAN 反馈延迟（12.2 周报 Step 3）
+    reset_obs_delay = EventTerm(
+        func=mdp.reset_obs_delay,
+        mode="reset",
+        params={"delay_min": 1, "delay_max": 2},
+    )
+
     # 6) 高度指令：阶段1 固定在名义高度（不做高度跟踪）
     reset_height_command = EventTerm(
         func=mdp.reset_height_command,
@@ -347,24 +383,35 @@ class EventCfg:
         },
     )
 
-    # 质心偏移随机化（模拟装配/负载偏心）
+    # 质心偏移随机化（模拟装配/负载偏心；x ±18 mm 对应 h≈0.172 m 下 ±6.0° 平衡角偏差，覆盖 12.2 周报 ±3°~6° 目标）
     randomize_base_com = EventTerm(
         func=base_mdp.randomize_rigid_body_com,
         mode="startup",
         params={
             "asset_cfg": SceneEntityCfg("robot", body_names="base_link"),
-            "com_range": {"x": (-0.01, 0.01), "y": (-0.01, 0.01), "z": (-0.005, 0.005)},
+            "com_range": {"x": (-0.018, 0.018), "y": (-0.01, 0.01), "z": (-0.005, 0.005)},
         },
     )
 
-    # 关节摩擦/电枢随机化（模拟关节阻力与电机惯量差异）
-    randomize_joint_parameters = EventTerm(
+    # 髋关节摩擦随机化（只作用于 4 髋，避免与 actions.py 里的轮电机摩擦模型重复计入）
+    randomize_hip_joint_parameters = EventTerm(
         func=base_mdp.randomize_joint_parameters,
         mode="startup",
         params={
-            "asset_cfg": SceneEntityCfg("robot"),
+            "asset_cfg": _joint_cfg(HIP_ORDER),
             "friction_distribution_params": (0.0, 0.05),
             "operation": "abs",
+        },
+    )
+
+    # 轮关节电枢惯量随机化（基准 armature=0.00410 kg·m²，±10% 覆盖 ±0.7% 重复性与 ±10% 系统误差）
+    randomize_wheel_armature = EventTerm(
+        func=base_mdp.randomize_joint_parameters,
+        mode="startup",
+        params={
+            "asset_cfg": _joint_cfg(WHEEL_ORDER),
+            "armature_distribution_params": (0.90, 1.10),
+            "operation": "scale",
         },
     )
 
@@ -509,7 +556,11 @@ class ChassisStandUpEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.device = "cuda:0"
         self.sim.physics_material = self.scene.ground.spawn.physics_material
-        self.sim.physx.gpu_max_rigid_patch_count = 10 * 2**15
+        # 兼容 Isaac Lab 2.x (sim.physx) 与 Isaac Lab 3.0 (sim.physics)
+        if hasattr(self.sim, "physx") and self.sim.physx is not None:
+            self.sim.physx.gpu_max_rigid_patch_count = 10 * 2**15
+        elif hasattr(self.sim, "physics") and getattr(self.sim.physics, "gpu_max_rigid_patch_count", None) is not None:
+            self.sim.physics.gpu_max_rigid_patch_count = 10 * 2**15
 
         squat = load_squat_pose()
         self.nominal_height = float(NOMINAL_HEIGHT)
@@ -519,7 +570,7 @@ class ChassisStandUpEnvCfg(ManagerBasedRLEnvCfg):
 
 @configclass
 class ChassisStandUpEnvCfg_PLAY(ChassisStandUpEnvCfg):
-    """阶段1 play/评估用：小场景、关观测噪声、关随机化与推力。"""
+    """阶段1 play/评估用：小场景、关观测噪声与随机化，轮电机固定在辨识名义参数上评估。"""
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -529,7 +580,31 @@ class ChassisStandUpEnvCfg_PLAY(ChassisStandUpEnvCfg):
         self.events.randomize_friction = None
         self.events.randomize_base_mass = None
         self.events.randomize_actuator_gains = None
+        self.events.randomize_base_com = None
+        self.events.randomize_hip_joint_parameters = None
+        self.events.randomize_wheel_armature = None
+        self.events.reset_sensor_bias = None
         self.events.push_robot = None
+        self.events.push_robot_strong = None
+        # 评估时固定在辨识名义值（保留真实惯量/阻尼/摩擦/反电动势，不加额外随机扰动）
+        self.events.reset_obs_delay = EventTerm(
+            func=mdp.reset_obs_delay,
+            mode="reset",
+            params={"delay_min": 1, "delay_max": 1},
+        )
+        self.actions.wheel_leg.action_delay_min = 1
+        self.actions.wheel_leg.action_delay_max = 1
+        self.actions.wheel_leg.torque_scale_range = (1.0, 1.0)
+        self.actions.wheel_leg.wheel_lr_scale_range = (1.0, 1.0)
+        self.actions.wheel_leg.torque_lpf_tau_range = (0.005, 0.005)
+        self.actions.wheel_leg.wheel_coulomb_friction_range = (
+            WHEEL_COULOMB_FRICTION,
+            WHEEL_COULOMB_FRICTION,
+        )
+        self.actions.wheel_leg.wheel_static_friction_range = (
+            WHEEL_STATIC_FRICTION,
+            WHEEL_STATIC_FRICTION,
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -606,24 +681,63 @@ class ChassisStandUpRecoveryEnvCfg(ChassisStandUpEnvCfg):
 # 蹲姿训练任务（重新从头训练）：最低腿长 + 髋关节全开放（4 髋力矩参与）
 # --------------------------------------------------------------------------- #
 #: 蹲姿目标高度 = 最低腿长（收腿姿态）对应的 base 高度
-MIN_STANCE_HEIGHT: float = RETRACTED_BASE_HEIGHT  # ≈ 0.171707 m
+MIN_STANCE_HEIGHT: float = RETRACTED_BASE_HEIGHT  # ≈ 0.167660 m
+#: 实车 & 校准后无裁判系统 URDF 的物理静平衡俯仰角 [rad]（-6.48°，com_x +1.43 mm 校准后 URDF = -6.50°）
+STATIC_EQUILIBRIUM_PITCH_RAD: float = -0.113097
 
 
 @configclass
 class RewardsCfgSquat(RewardsCfg):
-    """**蹲姿（最低腿长）平衡**奖励：在基类上打开"保持最低高度"跟踪。
+    """**蹲姿（最低腿长）平衡**奖励：对齐物理静平衡角（-6.48°）+ 源头抑抖（2026-12-09 改进版）。
 
-    - 目标高度固定为最低腿长（0.1717 m）→ 抑制策略把腿伸高；
-    - 其余存活/竖直/对称/速度/力矩惩罚继承基类。
+    - 姿态参考角对齐 ``STATIC_EQUILIBRIUM_PITCH_RAD``（-6.48°）：消除奖励逼向 0° 与物理平衡角矛盾，
+      实机部署侧 ``RL_PITCH_ZERO_OFFSET_RAD`` 可直接归零（0.0f）；
+    - 加大 ``base_lin_vel``（-1.0 → -2.0）：强化原地站稳与高速扰动后的主动刹车意愿；
+    - 从训练源头压低高频增益 ``Kd``：加大 ``base_ang_vel_xy``（-0.1 → -0.4）与 ``action_rate``
+      （-0.05 → -0.10），替代会破坏相位裕度的部署端输出低通；
+    - 保留 ``torques = -2.5e-3`` 低力矩约束，维持 4 髋稳态在健康低发热区间。
     """
 
+    upright = RewTerm(
+        func=mdp.upright,
+        weight=2.0,
+        params={"denom": 0.02, "pitch_ref_rad": STATIC_EQUILIBRIUM_PITCH_RAD},
+    )
+    tilt = RewTerm(
+        func=mdp.tilt_l2,
+        weight=-5.0,
+        params={"pitch_ref_rad": STATIC_EQUILIBRIUM_PITCH_RAD},
+    )
+    pitch_progress = RewTerm(
+        func=mdp.pitch_progress,
+        weight=-1.5,
+        params={"pitch_ref_rad": STATIC_EQUILIBRIUM_PITCH_RAD},
+    )
     base_height_track = RewTerm(func=mdp.base_height_track, weight=2.0, params={"sigma": 0.001})
     height_rate = RewTerm(func=mdp.height_rate_l2, weight=-0.05)
+    stationary_vel = RewTerm(func=mdp.stationary_vel, weight=2.5, params={"sigma": 0.01})
+    base_lin_vel = RewTerm(func=mdp.base_lin_vel_xy_l2, weight=-4.0)
+    base_ang_vel_xy = RewTerm(func=mdp.base_ang_vel_xy_l2, weight=-1.0)
+    yaw_rate = RewTerm(func=mdp.yaw_rate_l2, weight=-1.5)
+    wheel_symmetry = RewTerm(func=mdp.wheel_symmetry_l2, weight=-0.05)
+    torques = RewTerm(func=mdp.torques_l2, weight=-3.5e-3)
+    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.40)
+    neg_pitch = RewTerm(
+        func=mdp.neg_pitch_l2,
+        weight=-5.0,
+        params={"threshold_rad": 0.03, "pitch_ref_rad": STATIC_EQUILIBRIUM_PITCH_RAD},
+    )
 
 
 @configclass
 class EventCfgSquat(EventCfgRecovery):
-    """**蹲姿任务事件**：随机方向倒地 + 髋收到最低腿长 + 高度指令固定在最低高度。"""
+    """**蹲姿任务事件**：随机方向倒地 + 髋收到最低腿长 + 高度指令固定在最低高度。
+
+    12-09 改进：关闭过重的观测侧额外延迟（``reset_obs_delay = None``），避免双重延迟逼出
+    强负自反馈 ``K_last_act``，仅保留动作侧 1 步（10 ms）执行器延迟。
+    """
+
+    reset_obs_delay = None
 
     reset_height_command = EventTerm(
         func=mdp.reset_height_command,
@@ -658,7 +772,7 @@ class ActionsCfgSquat:
         wheel_torque_scale=1.0,
         clip_actions=8.0,
         wheel_unpowered_steps=0,
-        settle_steps=40,  # 0.4 s @ 100 Hz
+        settle_steps=80,  # 0.4 s @ 200 Hz
         settle_hip_positions=list(RETRACTED_HIPS),
         settle_hip_kp=300.0,
         settle_hip_kd=10.0,
@@ -670,10 +784,18 @@ class ActionsCfgSquat:
         assist_scale_end=0.0,
         assist_anneal_steps=48 * 600,
         assist_apply_after_warmup=True,
-        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=4,
+        # 鲁棒性 + 实测轮电机模型（最终结论.md，忽略线性 K，仅用 J/b/τc/τs）
+        # 12-10 200 Hz 升级：动作延迟 1~2 步（5~10 ms @ 200 Hz）+ 轮减速箱回程齿隙 0.5°~1.15°（左右近对称 ±10%）
+        action_delay_min=1,
+        action_delay_max=2,
         torque_scale_range=(0.9, 1.1),
-        torque_lpf_tau_range=(0.02, 0.05),
+        wheel_lr_scale_range=(0.97, 1.03),
+        torque_lpf_tau_range=(0.005, 0.020),
+        wheel_motor_model=True,
+        wheel_coulomb_friction_range=(0.050, 0.075),
+        wheel_static_friction_range=(0.065, 0.115),
+        wheel_backlash_range=(0.004, 0.010),
+        wheel_backlash_damping=0.05,
     )
 
 
@@ -691,6 +813,14 @@ class ChassisStandUpSquatEnvCfg(ChassisStandUpEnvCfg):
     actions: ActionsCfgSquat = ActionsCfgSquat()
     events: EventCfgSquat = EventCfgSquat()
     rewards: RewardsCfgSquat = RewardsCfgSquat()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        # 12-10 升级为 200 Hz（step_dt = 0.005 s），与 STM32H7 5 ms 推理周期对齐
+        self.decimation = 1
+        self.sim.render_interval = self.decimation
+        # 6 s 宽限期按 200 Hz 折算为 1200 步
+        self.terminations.failed_to_recover.params["grace_steps"] = 1200
 
 
 # --------------------------------------------------------------------------- #
