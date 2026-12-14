@@ -1,13 +1,15 @@
-"""chassis-rl 五连杆轮腿机器人的 Isaac Lab 资产配置。
+"""chassis 五连杆轮腿机器人的 Isaac Lab 资产配置。
 
 机器人
 ------
 - 10 个关节：4 hip + 4 knee + 2 wheel；真实执行器只有 4 hip + 2 wheel，
   4 个 knee 是五连杆闭链的被动随动件（由 ``mdp.actions.ChassisWheelLegAction``
   在每个控制步用解析闭链解算器给出位置目标）。
-- 资产来自 ``D:\\Robomaster\\RL\\chassis-rl``（CAD URDF），经
-  ``tools/build_sim_urdf.py`` 生成 ``chassis-rl-sim.urdf``，再由
-  ``tools/build_asset.py`` 转成 USD。
+- 资产来自 **新版 CAD** ``D:\\Robomaster\\RL\\chassis\\chassis\\urdf\\chassis.urdf``，
+  经 ``tools/import_cad_urdf.py``（改名 + 转载网格）→ ``tools/build_sim_urdf.py``
+  （删 loop_joint + 左腿翻轴）生成 ``chassis-rl-sim.urdf``，再由
+  ``tools/build_asset.py`` 转成 USD。产物在 ``assets/chassis-v2/``。
+  旧版 ``chassis-rl`` 资产仍保留在 ``assets/chassis-rl/`` 以便回退。
 
 关节符号约定（重要）
 --------------------
@@ -41,7 +43,8 @@ from chassis_rl_lab.kinematics import (
 # --------------------------------------------------------------------------- #
 # 资产路径
 # --------------------------------------------------------------------------- #
-ASSET_DIR: Path = Path(__file__).resolve().parents[1] / "assets" / "chassis-rl"
+#: 新版 CAD 生成的资产目录（旧版 assets/chassis-rl 保留，可改回此行做回退）
+ASSET_DIR: Path = Path(__file__).resolve().parents[1] / "assets" / "chassis-v2"
 #: 统一 +y 关节约定、无 loop_joint 的仿真 URDF（由 tools/build_sim_urdf.py 生成）
 URDF_PATH: Path = ASSET_DIR / "urdf" / "chassis-rl-sim.urdf"
 #: 由 tools/build_asset.py 生成的 USD（USD_PATH.parent 是转换器输出目录）
@@ -79,9 +82,12 @@ HIP_ACTION_SCALE: float = 0.25
 WHEEL_ACTION_SCALE: float = 10.0
 
 #: 控制频率 = 1 / (sim.dt * decimation)
-SIM_DT: float = 1.0 / 200.0
-DECIMATION: int = 4
+SIM_DT: float = 1.0 / 1000.0
+DECIMATION: int = 2
 CONTROL_HZ: float = 1.0 / (SIM_DT * DECIMATION)
+#: 控制的"调参基准频率"：奖励权重、课程步数、动作延迟都按这个频率标定过，
+#: 频率变了要按 ``CONTROL_HZ / TUNED_HZ`` 换算（见 stand_up_env_cfg 的 DT 归一）。
+TUNED_HZ: float = 100.0
 
 
 # --------------------------------------------------------------------------- #
@@ -178,4 +184,5 @@ __all__ = [
     "SIM_DT",
     "DECIMATION",
     "CONTROL_HZ",
+    "TUNED_HZ",
 ]

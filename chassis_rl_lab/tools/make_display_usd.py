@@ -38,13 +38,25 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-ASSET_DIR = PROJECT_ROOT / "chassis_rl_lab" / "assets" / "chassis-rl"
+#: 当前训练资产（新版 CAD；旧版 chassis-rl 保留可回退）
+ASSET_DIR = PROJECT_ROOT / "chassis_rl_lab" / "assets" / "chassis-v2"
 ROBOT_USD = ASSET_DIR / "urdf" / "chassis-rl-sim" / "chassis-rl-sim.usd"
 DISPLAY_DIR = ASSET_DIR / "display"
 DISPLAY_USD = DISPLAY_DIR / "chassis-rl_display.usda"
 
-#: 机器人在 CAD 装配位（q=0）下的 base_link 原点离地高度（m）：-axi_z + R = 0.103707 + 0.068
-CAD_BASE_HEIGHT: float = 0.1717070043
+def _planar_cad_height() -> float:
+    """从平面模型读取 CAD 装配位（q=0）的 base 高度。"""
+    import json  # noqa: PLC0415
+
+    path = PROJECT_ROOT / "chassis_rl_lab" / "data" / "chassis_rl_planar.json"
+    with path.open("r", encoding="utf-8") as f:
+        return float(json.load(f)["cad_pose"]["base_height"])
+
+
+#: 机器人在 CAD 装配位（q=0）下的 base_link 原点离地高度（m）= -axle_z + R，
+#: 由运动学模型（data/chassis_rl_planar.json 的 cad_pose.base_height）给出，换 URDF 不用手改
+#: （旧版 chassis-rl 为 0.171707；新版 chassis 为 0.167660）
+CAD_BASE_HEIGHT: float = _planar_cad_height()
 
 
 def _relative_robot_ref() -> str:

@@ -11,7 +11,8 @@
 ----------------------------------------------------
 1. **观测 25 维**，顺序 = ``[gyro×0.25, gravity, commands, hip_pos_rel, dof_vel×0.05, last_action]``；
 2. **动作 6 维全力矩**：髋 ``×2.5 Nm`` 夹 ±20、轮 ``×1.0 Nm`` 夹 ±4.92（课程① ``Squat-Fixed``）；
-3. **控制 100 Hz**：``sim.dt=1/200`` + 每控制步 2 个物理步；
+3. **控制 500 Hz**：``sim.dt=1/1000`` + 每控制步 2 个物理步（本脚本用 2 kHz 物理 + 4 子步，
+   见 ``DEFAULT_PHYSICS_HZ`` 的稳定性说明）；
 4. **knee 不参与动作**：每个控制步用实测 hip 角经 ``FiveBarSolver`` 解算，作为位置目标下发
    （与 PhysX 侧完全同构；闭链残差由 knee 位置执行器 kp=1000 保证）。
 
@@ -72,7 +73,8 @@ from kinematics import (  # noqa: E402
 # --------------------------------------------------------------------------- #
 # 与训练对齐的常量（改动必须同步 stand_up_env_cfg.py / chassis_rl_cfg.py）
 # --------------------------------------------------------------------------- #
-DEFAULT_MJCF = PKG_INNER / "assets" / "chassis-rl" / "mjcf" / "chassis-rl.xml"
+#: 当前训练资产（新版 CAD）生成的 MJCF
+DEFAULT_MJCF = PKG_INNER / "assets" / "chassis-v2" / "mjcf" / "chassis-rl.xml"
 DEFAULT_LOG_ROOT = Path("logs") / "rsl_rl" / "chassis_rl_stand_up"
 
 OBS_DIM = 25
@@ -86,23 +88,27 @@ KNEE_MARGIN = 0.01             # ActionsCfgSquat.knee_margin
 GYRO_SCALE = 0.25              # ObsTerm(base_ang_vel).scale
 DOF_VEL_SCALE = 0.05           # ObsTerm(dof_vel).scale
 HEIGHT_OBS_SCALE = 5.0         # commands_obs 内部 ×5
-NOMINAL_HEIGHT = 0.1716        # 训练 reset 的 base z（squat_height - 0.004）
-HEIGHT_CMD = 0.171707          # MIN_STANCE_HEIGHT（课程① 固定最低高度）
+#: 训练 reset 的 base z（= SQUAT_BASE_HEIGHT - 0.004）与最低腿长高度，均从运动学模型读，
+#: 换 URDF 后不用手改（旧版 chassis-rl：0.1716 / 0.171707）
+_SQUAT_POSE = load_squat_pose()
+_PLANAR = load_planar_model()
+NOMINAL_HEIGHT = float(_SQUAT_POSE["base_height"]) - 0.004
+HEIGHT_CMD = float(_PLANAR["cad_pose"]["base_height"])  # MIN_STANCE_HEIGHT（课程① 固定最低高度）
 FALLEN_PITCH_RANGE = (0.24, 0.34)
-CONTROL_HZ = 100.0
+CONTROL_HZ = 500.0
 #: 物理子步数 = physics_hz / control_hz。Isaac 里 knee 的 PD 由 PhysX 隐式求解，
 #: 而 MuJoCo 的 position 执行器是**显式力**：kp=1000 N·m/rad 作用在 ~0.01 kg·m² 的小腿上，
 #: 显式积分只有在 dt 足够小时才稳定。实测（含接触冲击的压力测试）：
 #:   1 kHz + implicitfast → 关节速度发散到 1400 rad/s（不可用）
 #:   1 kHz + implicit       → 偶发 78 rad/s
 #:   2 kHz + implicitfast   → 稳定在 10~15 rad/s（本默认值）
-#: 因此物理步长取 1/2000（20 子步/控制步），控制仍 100 Hz。
+#: 因此物理步长取 1/2000（500 Hz 控制下 = 4 子步/控制步；100 Hz 时代是 20 子步）。
 DEFAULT_PHYSICS_HZ = 2000.0
 DEFAULT_INTEGRATOR = "implicitfast"
 
 #: 终止判据（TerminationsCfg）
 TILT_LIMIT = 0.50
-GRACE_STEPS = 600              # failed_to_recover 的 grace_steps
+GRACE_STEPS = 3000             # failed_to_recover 的 grace_steps（6 s @ 500 Hz）
 MAX_LIN_VEL, MAX_ANG_VEL, MAX_JOINT_VEL = 30.0, 60.0, 200.0
 
 
@@ -167,7 +173,7 @@ class MujocoChassisEnv:
         self,
         mjcf: Path,
         *,
-        settle_steps: int = 40,
+    settle_steps: int = 200,
         lift_on_reset: bool = True,
         torque_scale_range: tuple[float, float] = (1.0, 1.0),
         action_delay_max: int = 0,
@@ -578,7 +584,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--steps", type=int, default=2000, help="每个 episode 最大控制步数（2000 = 20 s）")
     parser.add_argument("--seed", type=int, default=0, help="第 0 个 episode 的随机种子（之后 +1）")
     parser.add_argument("--fall-sign", type=int, default=1, choices=(-1, 0, 1), help="初始倒地方向：+1/-1/0=随机")
-    parser.add_argument("--settle-steps", type=int, default=40, help="开局收腿稳定步数（训练是 40 = 0.4 s）")
+    parser.add_argument(
+        "--settle-steps", type=int, default=200,
+        help="开局收腿稳定步数（训练是 200 步 = 0.4 s @500 Hz；100 Hz 时代是 40 步）",
+    )
     parser.add_argument("--torque-scale", type=float, nargs=2, default=(1.0, 1.0), metavar=("LO", "HI"),
                         help="力矩缩放范围（模拟电机标定误差，如 0.9 1.1）")
     parser.add_argument("--action-delay", type=int, default=0, help="动作延迟步数（模拟总线延迟，如 2）")

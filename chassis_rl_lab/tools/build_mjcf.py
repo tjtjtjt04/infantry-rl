@@ -49,10 +49,12 @@ import numpy as np
 # --------------------------------------------------------------------------- #
 PROJECT_ROOT = Path(__file__).resolve().parents[1]          # ...\chassis_rl_lab
 PKG_ROOT = PROJECT_ROOT / "chassis_rl_lab"                  # ...\chassis_rl_lab\chassis_rl_lab
-DEFAULT_SIM_URDF = PKG_ROOT / "assets" / "chassis-rl" / "urdf" / "chassis-rl-sim.urdf"
-DEFAULT_OUT = PKG_ROOT / "assets" / "chassis-rl" / "mjcf" / "chassis-rl.xml"
-#: CAD 资产（从 chassis-rl.zip 解压得到，位于项目根的上一级目录）
-DEFAULT_MESH_DIR = PROJECT_ROOT.parent / "chassis-rl" / "meshes"
+#: 当前训练资产（新版 CAD，由 tools/import_cad_urdf.py 生成；旧版 chassis-rl 保留可回退）
+DEFAULT_ASSET_DIR = PKG_ROOT / "assets" / "chassis-v2"
+DEFAULT_SIM_URDF = DEFAULT_ASSET_DIR / "urdf" / "chassis-rl-sim.urdf"
+DEFAULT_OUT = DEFAULT_ASSET_DIR / "mjcf" / "chassis-rl.xml"
+#: CAD 网格（随资产一起转存，改名后与规范 link 名一致）
+DEFAULT_MESH_DIR = DEFAULT_ASSET_DIR / "meshes"
 
 #: 关节名 -> (执行器类型, 力矩上限)；顺序即 MJCF 里 actuator 的声明顺序
 HIP_ACTUATOR_LIMIT = 20.0     # Hz 级持续力矩上限（与 HIP_EFFORT_LIMIT 一致）

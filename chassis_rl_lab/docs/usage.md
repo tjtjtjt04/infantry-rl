@@ -7,6 +7,86 @@
 > ```
 >
 > 观测 **25 维** / 动作 **6 维**（4 髋力矩 + 2 轮力矩），所有任务维度一致，可互相 `--resume`。
+>
+> **控制 500 Hz（1 控制步 = 2 ms）= 物理 1000 Hz × decimation 2**；episode 20 s = 10000 步。
+> 部署侧固件 `RL_INFER_PERIOD_MS` 必须同为 **2**（见 §7.3）。
+
+## 0. 本次变更：新 URDF + 500 Hz（必读）
+
+### 0.1 换的是哪个 URDF
+
+训练资产来自 **新版 CAD**：`D:\Robomaster\RL\chassis\chassis\urdf\chassis.urdf`
+（旧版 `RL\chassis-rl` 已删除）。新旧差异（都影响策略，不是只换网格）：
+
+| 项 | 旧 chassis-rl | 新 chassis | 影响 |
+|---|---:|---:|---|
+| 整车质量 | 15.708 kg | **12.858 kg** | 轻 18%，同样的力矩加速更大 |
+| `base_link` 质量 | 11.339 kg | 9.6375 kg | 转动惯量随之变 |
+| hip 安装点（base x, z） | (0.0715, 0.0304) | **(0.0646, 0.0345)** | 支点前移 6.9 mm、上移 4 mm |
+| 连杆长度 | 0.145 / 0.270 m | 0.145 / 0.270 m | **不变** |
+| squat 运动学高度 | 0.175607 m | **0.171561 m** | 低 4 mm |
+| q=0（收腿端）高度 | 0.171707 m | **0.167660 m** | 低 4 mm |
+| 关节限位 / 轴向 | — | 与旧版逐值一致 | 无 |
+
+### 0.2 资产流水线（改 URDF 后按顺序重跑）
+
+```powershell
+# 1) 新 CAD URDF -> 规范命名副本 + 网格转存（只改名，一个数值都不改）
+D:\miniconda\envs\RM\python.exe tools\import_cad_urdf.py
+
+# 2) 开链 sim URDF（删 2 个 loop_joint、左腿翻轴）+ 平面五连杆模型 + squat 姿态
+#    （已由 import 脚本内部调用 build_sim_urdf；这里重拟合运动学）
+D:\miniconda\envs\RM\python.exe tools\fit_planar_model.py ^
+  --sim-urdf chassis_rl_lab\assets\chassis-v2\urdf\chassis-rl-sim.urdf ^
+  --cad-urdf chassis_rl_lab\assets\chassis-v2\urdf\chassis-rl.urdf ^
+  --mesh-dir chassis_rl_lab\assets\chassis-v2\meshes
+
+# 3) USD（Isaac 导入器，需 GPU；32 MB 的 base_link.STL 转换约 1 分钟）
+D:\miniconda\envs\RM\python.exe tools\build_asset.py --force
+
+# 4) MuJoCo 模型（sim2sim 用）
+D:\miniconda\envs\RM\python.exe tools\build_mjcf.py
+
+# 5) 纯 CPU 校验（结构/限位/运动学/闭合/轮半径，96 项）
+D:\miniconda\envs\RM\python.exe tools\verify_kinematics.py
+```
+
+产物在 `chassis_rl_lab\assets\chassis-v2\`（`urdf/` + `meshes/` + `mjcf/`）；
+旧资产 `assets\chassis-rl\` 未删除，把 `chassis_rl_cfg.ASSET_DIR` 改回即可回退。
+**别忘了**：`data\chassis_rl_planar.json` / `squat_pose.json` 是全局共享的运动学数据，
+换资产后必须重跑第 2 步，否则 knee 随动会用旧几何解算。
+
+### 0.3 500 Hz 到底改了什么
+
+控制频率 ×5 不是只改一个常数，下面这些**都按"保持同样的物理时间/每秒语义"换算过**：
+
+| 类别 | 处理 | 位置 |
+|---|---|---|
+| 物理/控制步长 | `sim.dt=1/1000`、`decimation=2`（1000 Hz × 2 = 500 Hz） | `stand_up_env_cfg.__post_init__` |
+| 状态型奖励（alive/竖直/速度/力矩/高度…） | 权重 ×0.2（=100/500），每秒积分不变 | `RewardsCfg`（写作 `1.0 * DT_STEP`） |
+| 变化率型奖励 `action_rate` | 权重 ×5（每步 ∝dt²），每秒抖动代价不变 | `RewardsCfg`（`DT_RATE`） |
+| 每 episode 终止惩罚 | **不变**（-200，episode 仍是 20 s） | `RewardsCfg.terminating` |
+| 高度课程 / 方向课程 / 收腿稳定 / 宽限期 | 步数 ×5（720 s / 300 s / 0.4 s / 6 s） | `_steps_at_ctrl_hz()` |
+| 动作延迟 | 0~20 步 = 0~40 ms（原 0~4 步 @100 Hz） | `ACTION_DELAY_MAX` |
+| 力矩一阶低通 | 时间常数仍按秒给；离散化改成精确 `1-exp(-dt/tau)` | `actions.py::_shape_torque` |
+| PPO `gamma/lam` | 0.995→**0.999**、0.975→**0.995**（`x^(1/5)`，保持每秒折扣） | `rsl_rl_ppo_cfg.py` |
+| PPO `num_steps_per_env` | 48→**96**（0.192 s rollout 窗口） | `rsl_rl_ppo_cfg.py` |
+
+> 奖励整体缩小 5 倍**不影响优化平衡**：rsl_rl 对优势做了全局归一化、actor/critic 是独立网络，
+> 所以 `entropy_coef` / `value_loss_coef` 无需换算（已核对 `rsl_rl/algorithms/ppo.py`）。
+
+### 0.4 训练成本（实测，RTX 4060 Laptop 8 GB，256 envs）
+
+| | 100 Hz（旧） | 500 Hz（新） |
+|---|---:|---:|
+| 每次迭代 | 48 步，≈0.65 s | 96 步，**≈2.7 s** |
+| 吞吐 | ≈19 k steps/s | **≈9 k steps/s** |
+| 仿真时间/墙钟 | ≈0.74× | **≈0.07×** |
+| 20 s episode 墙钟 | ≈27 s | **≈4.7 min** |
+
+结论：**同样的仿真经验量，500 Hz 大约要 10 倍墙钟时间**（5× 步数 × 2.1× 单步成本）。
+想省时间：`num_steps_per_env` 降到 48（减半）、或把物理降到 2 ms/步（`sim.dt=1/500, decimation=1`，
+单步成本再减半，但接触精度下降、且与 MuJoCo 2 kHz 验证条件差更远）。
 
 ## 1. 任务一览
 
@@ -14,7 +94,7 @@
 |---|---|---|---|---|
 | `Chassis-Stand-Up-Squat-Fixed-v0` | **课程①**：固定方向倒地→起立→蹲姿平衡 | 收腿倒地（pitch +14~19° 固定） | 全开放（6 维力矩） | 固定最低 0.1717 m |
 | `Chassis-Stand-Up-Squat-v0` | **课程②**：随机方向倒地→起立→蹲姿平衡 | 收腿倒地（方向随机） | 全开放 | 固定最低 0.1717 m |
-| `Chassis-Stand-Up-Height-v0` | **课程③**：变腿长（高度跟踪 0.172~0.270 m） | 收腿倒地（方向随机） | 全开放 | 每 episode 随机 |
+| `Chassis-Stand-Up-Height-v0` | **课程③**：变腿长（高度跟踪 0.168~0.266 m） | 收腿倒地（方向随机） | 全开放 | 每 episode 随机 |
 | `Chassis-Stand-Up-Recovery-v0` | 旧版：倒地自起+平衡（不跟踪高度） | 收腿倒地（随机） | 全开放 | 固定名义 0.1716 m |
 | `Chassis-Stand-Up-v0` | 旧版：屏蔽髋、纯轮平衡（阶段1预训练） | 倒地（squat 腿型） | **屏蔽**（腿不动） | 固定名义 0.1716 m |
 
@@ -43,7 +123,7 @@ D:\miniconda\envs\RM\python.exe scripts\train.py --headless ^
   --num_envs 256 --max_iterations 500 --export_interval 100 --run_name c2_random
 ```
 
-### 2.3 课程③ 变腿长（0.172~0.270 m）
+### 2.3 课程③ 变腿长（0.168~0.266 m）
 
 ```powershell
 D:\miniconda\envs\RM\python.exe scripts\train.py --headless ^
@@ -52,16 +132,20 @@ D:\miniconda\envs\RM\python.exe scripts\train.py --headless ^
   --num_envs 256 --max_iterations 1500 --export_interval 100 --run_name c3_height
 ```
 
-- 高度指令带 curriculum（1500 iter 内从名义高度慢慢放开到 0.270）；
+- 高度指令带 curriculum（1500 iter 内从名义高度慢慢放开到 0.266；上限 = 收腿端 0.16766 + 0.0983 m，
+  沿用 100 Hz 时代标定的行程。新几何运动学可达 0.2959 m，但再高会换闭链装配支路，不取满）；
 - 奖励：`exp(-(h-h_cmd)²/0.0025)×3.0` + 误差平方惩罚 `-(h-h_cmd)²×40` + 高度变化率惩罚；
-- 成功判据：`Episode_Reward/base_height_track` 上升、`Height/now` 跟随 0.172~0.270、`State/hip_split` < 0.05 rad。
+- 成功判据：`Episode_Reward/base_height_track` 上升、`Height/now` 跟随 0.168~0.266、`State/hip_split` < 0.05 rad。
 
 ### 2.4 既有模型的当前水平（参考）
 
 | run / checkpoint | 行为 |
 |---|---|
 | `2026-11-07_20-46-35_squat_hips_cont\model_6698` | 蹲姿（最低腿长）起立+平衡：ep_len 1000、failed_to_recover 0、高度误差 +0.6 mm、劈叉 0.009 rad（**50 Hz 时代训练**） |
-| `2026-11-07_18-35-00_stage2_sym027_v2\model_5899` | 变腿长：0.172~0.270 m 跟踪误差 ≤ 数 mm、劈叉 0.014 rad（**50 Hz 时代训练**） |
+| `2026-11-06_xx_stage2_sym027_v2\model_5899` | 变腿长：旧几何 0.172~0.270 m 跟踪误差 ≤ 数 mm、劈叉 0.014 rad（**50 Hz 时代训练**） |
+
+> ⚠️ 上表两个模型都是**旧 URDF + 100/50 Hz** 时代的产物。新 URDF 整备质量少了 2.85 kg、squat 低了
+> 4 mm，且控制频率换成 500 Hz，因此它们的指标**不能当作新配置的基线**；只能作为"任务本身可达成"的参考。
 
 ## 3. 回放 / 查看效果
 
@@ -79,7 +163,7 @@ D:\miniconda\envs\RM\python.exe scripts\play.py --task Chassis-Stand-Up-Height-v
 ```
 
 - `--trace`：打印 `pitch/roll/base_z`；Height 任务额外打印 `h_cmd`（指令高度）/`h_err`；
-- `--height_sweep` 的范围取任务 cfg（Height 任务为 0.172↔0.270）；
+- `--height_sweep` 的范围取任务 cfg（Height 任务为 0.168↔0.266）；
 - 回放默认带观测噪声；平衡辅助**现在只有阶段1**（`Chassis-Stand-Up-v0`）还开着——蹲姿 / Squat-Fixed / Recovery / Height 任务默认已无辅助，判断真实水平加 `--no-noise` 即可（阶段1 的模型还需加 `--no-assist`）。
 
 ### 3.2 查看指定 run / 指定 .pt
@@ -100,7 +184,7 @@ D:\miniconda\envs\RM\python.exe -c "import torch; d=torch.load(r'logs\rsl_rl\cha
 ### 3.3 量化检查（无窗口）
 
 ```powershell
-# 高度跟踪：给 0.172 / 0.221 / 0.270 三档指令，打印实测高度/误差/劈叉（仅适合 Height 模型）
+# 高度跟踪：给 0.168 / 0.217 / 0.266 三档指令，打印实测高度/误差/劈叉（仅适合 Height 模型）
 D:\miniconda\envs\RM\python.exe tools\check_height_tracking.py ^
   --checkpoint "logs\rsl_rl\chassis_rl_stand_up\<run>\model_XXXX.pt" --num_envs 3
 
@@ -197,7 +281,7 @@ start "" "$($snap.FullName)\height_tracking.csv"
 |---|---|---|
 | 观测噪声 | BMI088 陀螺/加速度计噪声 | `sensor_noise.py` + ObsTerm |
 | IMU 零偏/安装误差 | 陀螺零偏 ±0.01 rad/s、倾角偏置 ±1°（每 episode） | `EventCfg.reset_sensor_bias` |
-| 动作延迟 | 每 env 随机 0~4 控制步（≈0~40 ms，100 Hz） | `ActionsCfg*.wheel_leg.action_delay_max` |
+| 动作延迟 | 每 env 随机 0~20 控制步（≈0~40 ms，500 Hz；100 Hz 时代是 0~4 步） | `ActionsCfg*.wheel_leg.action_delay_max` |
 | 力矩误差/滞后 | 缩放 ±10%、一阶低通 20~50 ms | `torque_scale_range / torque_lpf_tau_range` |
 | 物理参数 DR | 轮-地摩擦 0.3~1.2、机身质量 ±0.5 kg、质心 ±1 cm、关节摩擦 0~0.05、执行器增益 0.8~1.2 | `EventCfg.randomize_*`（startup） |
 | 随机推力 | 每 1.5~3 s，±0.25 m/s / yaw ±0.3；强冲击每 6~10 s，±0.45 m/s | `EventCfg.push_robot / push_robot_strong` |
@@ -215,28 +299,33 @@ start "" "$($snap.FullName)\height_tracking.csv"
 
 速记：
 
-- `h = L0 + 0.0376 m`（L0 = 轮轴到髋电机轴的竖直距离；`0.0376 = r − z_hip`）；
+- `h = L0 + 0.03354 m`（L0 = 轮轴到髋电机轴的竖直距离；`0.03354 = r − z_hip = 0.068 − 0.03446`，
+  旧版是 0.03759 = 0.068 − 0.030406）；
 - 相对 squat：`Δh = ΔL0`（常数抵消）；
-- squat 参考：`h = 0.17561 m`、`L0 = 138.0 mm`；
+- squat 参考：`h = 0.171561 m`、`L0 = 138.0 mm`；收腿端（q=0）`h = 0.167660 m`
+  （旧 chassis-rl 分别为 0.175607 / 0.171707 m，差 4 mm）；
 - 精确计算：`FiveBarSolver.base_height(q)`（见 interface.md §3.4）。
 
-### 7.2 关节角坐标：仿真 vs 电机返回角
+### 7.2 关节角坐标：电机读数 = 关节角（零点已对齐）
 
-仿真/URDF 用 **CAD 零位关节角**（q=0 = 机械收回端）；你最初填写的 `底盘数据.txt` 是**电机返回角**，
-两者只差常数零位偏置（范围宽度一致）：
+**当前装配下电机零点与模型零点（CAD 装配位 = 机械收回端 q=0）一致，不需要任何零位补偿。**
+即 `q = 电机读数`，`conventions.SIM_TO_MOTOR_OFFSET_DEG` 全为 0。
 
-| 关节 | 仿真关节角范围 | 电机返回角范围 | 换算 |
+| 关节 | 关节角 q 范围 | 电机读数范围 | 换算 |
 |---|---|---|---|
-| 前髋 | 0 ~ +85.31° | −10.15° ~ +75.16° | motor = sim − 10.148° |
-| 后髋 | −85.35° ~ 0 | +104.80° ~ +190.15° | motor = sim + 190.148° |
-| 前膝 | −114.54° ~ 0 | — | motor = sim + 143.75° |
-| 后膝 | 0 ~ +114.56° | — | motor = sim + 36.25° |
+| 前髋 | −0.006° ~ +85.31° | 同左 | 恒等 |
+| 后髋 | −85.35° ~ +0.006° | 同左 | 恒等 |
+| 前膝 | −114.54° ~ +0.006° | 同左 | 恒等 |
+| 后膝 | −0.006° ~ +114.56° | 同左 | 恒等 |
 
-- 代码：`chassis_rl_lab/kinematics/conventions.py`（`sim_to_motor_deg / motor_deg_to_sim / print_conversion_table`）；
-- 策略观测 `hip_pos_rel = 关节角 − squat 关节角`，**零位偏置会抵消**
-  （电机读数与 q 的换算、以及"输入值 = 读数 − squat 读数"的推导见 §7.5 / §7.6）：
-  `hip_pos_rel = motor_deg − motor_squat_deg`，其中 `motor_squat = [−8.145°, +188.145°, −8.145°, +188.145°]`（顺序 LF/LB/RF/RB）；
-- 力矩动作正方向 = 电机角增大方向，符号不翻转。
+- 代码：`chassis_rl_lab/kinematics/conventions.py`（`sim_to_motor_deg / motor_deg_to_sim /
+  print_conversion_table`；`SIM_TO_LINK_OFFSET_DEG` 是**几何**的连杆零位角，不是电机补偿）；
+- 策略观测 `hip_pos_rel[i] = q_i − q_i,squat`，零点对齐后等价于
+  `电机读数 − 电机读数@ squat`：`q_squat = [+0.034966, −0.034966, +0.034966, −0.034966]` rad
+  （顺序 LF/LB/RF/RB，来自 `data/squat_pose.json`）；
+- 力矩动作正方向 = 电机角增大方向，符号不翻转；
+- ⚠️ `底盘数据.txt` 已删除，其中连杆角/限位数据存在不一致，**不要再作为换算依据**；
+  几何量唯一来源是 `data/chassis_rl_planar.json`（由 URDF 精确提取）。
 
 ### 7.3 ONNX 部署接口
 
@@ -244,12 +333,26 @@ start "" "$($snap.FullName)\height_tracking.csv"
 - 输出：6 维动作 → 髋力矩 `×2.5` 夹 ±20 Nm（连续上限）、轮力矩 `×1` 夹 ±4.92 Nm；
 - 完整的 **25 维观测顺序** 与 **6 维动作映射** 见 [interface.md](interface.md) §1/§2；
 - 高度指令必须由外部给（`commands[2] = height_cmd × 5`），否则策略只会保持默认高度。
+  新版几何的蹲姿课程指令值是 **0.167660 m**（= 收腿端 base 高度；旧版固件里的 0.1756 是旧几何值）；
 - **观测归一化在 ONNX 图内部**（`(x-mean)/(std+1e-2)`），部署端喂"按 scale 缩放后的原始观测"，
   不要重复归一化；
 - 导出时同名的 `.json` 是权威清单（观测 order/scale、动作映射、关节顺序、squat 姿态、控制频率），
   直接照它实现即可；两种导出器（`scripts/export_onnx.py` 需要 Isaac Sim、
   `tools/export_onnx_torch.py` 不需要）产出的图语义一致，后者会额外做
   `onnx.checker` + 与 torch 的数值对比（相对误差 ~1e-7）。
+
+> **500 Hz 部署侧必须同步的 4 件事**（固件工程：STM32H723 + X-CUBE-AI）
+>
+> 1. `RL_INFER_PERIOD_MS` 由 **10 改为 2**（`CHASSIS_TASK.c`）——推理与力矩下发同拍；
+> 2. 每拍的计算预算从 10 ms 降到 2 ms：X-CUBE-AI 的 MLP(25→128→128→64→6, ELU) 实测约
+>    0.1~0.3 ms，余量足够；但 IMU 滤波、五连杆正解、CAN 收发都要落在 2 ms 内，
+>    上线前用 DWT 的 `rl_dt_s` 确认稳定在 2.00 ms；
+> 3. `RL_HEIGHT_CMD_M` 改为 **0.167660f**（新几何收腿端高度）；
+> 4. 力矩一阶低通/延迟若在固件里另有实现，按**秒**重新核算系数（训练侧已改成精确
+>    `1-exp(-dt/tau)`，时间常数仍 20~50 ms）。
+>
+> 训练侧与固件的**控制频率必须严格相等**：策略是在 2 ms 决策步上学出来的，
+> 用 10 ms 调用它等于把所有反馈增益放大 5 倍。
 
 ### 7.4 髋关节角定义与正负规定（图例）
 
@@ -258,44 +361,46 @@ start "" "$($snap.FullName)\height_tracking.csv"
 （图由 `tools/plot_hip_definition_figures.py` 生成，`docs/figures/hip_angle_definition.png`）
 
 - **三种"角"要区分**：
-  - **关节角 q（本仓库/URDF/仿真用）**：相对**零位（CAD 装配位）**的关节坐标；
-  - **连杆绝对角 φ（= 电机读数对应的量）**：`φ = atan2(−z, x)`，**0° = +x（机体水平向前），向下为正**；
-  - **电机读数**：前髋读数 = φ（−10.15° ~ +75.16°）；后髋读数 = φ + 360°（+104.80° ~ +190.15°，含回绕）；
+  - **关节角 q（本仓库/URDF/仿真/动作都用它）**：相对**零位（CAD 装配位）**的关节坐标；
+  - **电机读数**：驱动器回报的角。**当前装配下电机读数 = q（零点已对齐，不需要补偿）**；
+  - **连杆绝对角 φ（纯几何量，只用于画图/对照）**：`φ = atan2(−z, x)`，
+    **0° = +x（机体水平向前），向下为正**；`φ = q + 零位角`，
+    零位角（q=0 时的 φ）前大腿 −10.148°、后大腿 190.148°、前小腿 143.747°、后小腿 36.253°；
+    注意 φ 与电机读数**不再相等**（差上述常数）；
 - **正方向**：所有关节绕世界 **+y 轴右手定则**旋转为正（左右同号；本仓库侧视图 +y 指向纸内，
   故图中正转表现为顺时针、大腿向下摆）；
-- **零点 q=0**：CAD 装配位 = **机械行程收回端**（腿最短，L0≈0.104 m，h≈0.1717 m）；
+- **零点 q=0**：CAD 装配位 = **机械行程收回端**（腿最短，h = 0.16766 m）；
 - **正方向含义 / 对称伸展**：`q_front = +q, q_back = −q`；
   前髋 +q = 大腿向下摆 = **伸腿**；后髋 −q 同样使腿伸长；
 - **范围**：前髋 `[0°, +85.31°]`、后髋 `[−85.35°, 0]`；squat 姿态 `q = ±0.034966 rad = ±2.003°`；
-  训练高度 0.172~0.270 m 对应 q≈0~0.60 rad（0~34.4°）；
+训练高度 0.168~0.266 m 对应 q≈0~0.60 rad（0~34.4°）；
 - **换算函数**：`sim_to_link_deg / link_deg_to_sim`（`chassis_rl_lab/kinematics/conventions.py`）；
-- **几何关系**：L0 = 轮轴到髋电机轴的平面距离，`h = L0 + r`（r = 0.068 m；误差 <0.1 mm）。
+- **几何关系**：L0 = 轮轴到髋电机轴的竖直距离，`h = L0 + (r − z_hip)`（r = 0.068 m、
+  z_hip = 0.034457 m；误差 <0.1 mm）。
 
-### 7.5 电机髋角（电机读数）与零位偏移
+### 7.5 电机读数与零点（已对齐，不需补偿）
 
 ![电机角定义](figures/motor_angle_definition.png)
 
 （图由 `tools/plot_hip_definition_figures.py` 生成，`docs/figures/motor_angle_definition.png`）
 
-- **核心关系**：`电机读数 = 关节角 q + 零位偏移`，所以
-
-  **`q = 电机读数 − 零位偏移`**（前髋 `q = 读数 + 10.148°`；后髋 `q = 读数 − 190.148°`）；
-- **零位偏移** = CAD 装配位（q=0）时大腿的绝对角 φ0：前髋 **−10.148°**、
-  后髋 **+190.148°**（= −169.851° + 360°）；
-- **前后髋关键数值**（与 `底盘数据.txt` 一致，已用运动学模型数值验证）：
+- **核心关系**：**`q = 电机读数`**（零点一致，`SIM_TO_MOTOR_OFFSET_DEG` 全为 0）。
+  旧装配曾需要 −10.148°/+190.148° 之类的补偿，那是旧几何+旧电机安装的产物，**已作废**；
+- **关键数值**：
 
 | 量 | 前髋 LF / RF | 后髋 LB / RB |
 |---|---|---|
-| 电机读数范围 | −10.15° ~ +75.16° | +104.80° ~ +190.15° |
-| 零位偏移（= φ0） | −10.148° | +190.148° |
-| 关节角 q = 读数 − 偏移 | 读数 + 10.148° | 读数 − 190.148° |
-| q 行程 | 0° ~ +85.31° | −85.35° ~ 0° |
-| squat 关节角 | +2.003° | −2.003° |
-| squat 电机读数 | −8.145° | +188.145° |
+| 电机读数范围（= q 范围） | −0.006° ~ +85.31° | −85.35° ~ +0.006° |
+| squat 关节角（= squat 读数） | **+2.003°** | **−2.003°** |
+| 力矩正方向 | 读数增大 | 读数增大 |
 
-- 真机换算建议：站成 squat 时记录 4 个电机读数作为 `读数_squat`；
-  之后每帧用 `Δ = 读数(now) − 读数(squat)`，**零位偏移在相减中抵消**，Δ 即输入值变化；
-- 力矩动作正方向 = 电机角增大方向（关节 q 增大方向），符号不翻转。
+- 部署侧 `RL_HIP_REF_*`（固件里 squat 姿态的电机读数基准）应改为
+  `[+0.034966, −0.034966, +0.034966, −0.034966]` rad（槽位 LF/LB/RF/RB，
+  与 `data/squat_pose.json` 一致）。旧固件里的 `[−0.2384, +0.2161, −0.2135, +0.2130]`
+  是旧装配实测值，零点对齐后**不可再用**；
+- 若以后重新装配电机，校准一次即可：摆到收腿端（q=0，机器人自然收腿到底），
+  读回四个电机读数，若不为 0 就把它们填入 `SIM_TO_MOTOR_OFFSET_DEG`；
+- 力矩动作正方向 = 电机角增大方向（= q 增大方向），符号不翻转。
 
 ### 7.6 网络输入里的 4 个髋角：数值、位置与换算链
 
@@ -306,8 +411,8 @@ start "" "$($snap.FullName)\height_tracking.csv"
 - **位置**：`obs[9:13]` = `hip_pos_rel`（4 维，rad，**scale=1.0 不缩放**），
   顺序 **LF→obs[9]、LB→obs[10]、RF→obs[11]、RB→obs[12]**；
 - **定义**：`hip_pos_rel[i] = q_i − q_i,squat`（关节角相对 squat 的偏差；不是绝对角，也不是 φ）；
-- **换算链**：`电机读数 →（减零位偏移）→ 关节角 q →（减 squat 关节角）→ 输入值`；
-  等价写法：**`输入值 = 电机读数 − 电机读数(squat)`**（零位偏移是常数，相减抵消）；
+- **换算链**：`电机读数 = 关节角 q →（减 squat 关节角）→ 输入值`；
+  等价写法：**`输入值 = 电机读数 − 电机读数(squat)`**（零点一致；squat 读数 = q_squat）；
 - **符号**：伸腿时前髋输入为 **正**、后髋输入为 **负**（收腿相反）；squat 姿态 4 个值都 ≈ 0；
 - 右腿与左腿同号（镜像对称不翻符号），对称站姿下 RF=LF、RB=LB，但网络仍用 4 个独立值；
 - 伸腿示例（`q_front=+0.45 rad, q_back=−0.45 rad`）：
@@ -325,8 +430,8 @@ start "" "$($snap.FullName)\height_tracking.csv"
 - **物理含义（对腿长/高度）**：前髋 `ω>0` → 大腿向下摆 → **伸腿、h↑**；
   后髋 `ω>0` → 大腿向上摆 → **收腿、h↓**（仿真中心差分：`dh/dq_front ≈ +0.057`、
   `dh/dq_back ≈ −0.057 m/rad`）；
-- **真机换算**：`ω = d(电机读数)/dt`（零位偏移是常数，求导后消失）；后髋读数含 +360° 回绕，
-  用读数差分前先 unwrap（或直接用 q 差分）；若驱动器方向与仓库约定相反，ω 与 q **同时取负**；
+- **真机换算**：`ω = d(电机读数)/dt = dq/dt`（零点对齐，无需补偿；若以后重新出现
+  +360° 回绕，差分前先 unwrap）；若某台驱动器方向与仓库约定相反，ω 与 q **同时取负**；
 - **自检判据**：让机器人从 squat 缓慢站高（伸腿）——正确符号下**前髋读数增大（ω>0）、后髋读数减小（ω<0）**；
   反之说明电机方向/关节顺序标反了；
 - **观测位置**：`obs[13:16]` = LF/LB/RF/RB 髋角速度；`obs[17:18]` = 左/右轮角速度（正 = 前进）；
@@ -383,10 +488,13 @@ D:\miniconda\envs\RM\python.exe scripts\mujoco_sim2sim.py --steps 2000
 # 开窗口实时看
 D:\miniconda\envs\RM\python.exe scripts\mujoco_sim2sim.py --viewer --realtime
 
-# 多回合 + 压力测试（力矩误差 ±10%、动作延迟 2 步、低摩擦）
+# 多回合 + 压力测试（力矩误差 ±10%、动作延迟 2 步 = 4 ms @500 Hz、低摩擦）
 D:\miniconda\envs\RM\python.exe scripts\mujoco_sim2sim.py --episodes 8 ^
-  --torque-scale 0.9 1.1 --action-delay 2 --friction 0.5
+  --torque-scale 0.9 1.1 --action-delay 10 --friction 0.5
 ```
+
+> **延迟参数按控制步计**：500 Hz 下 1 步 = 2 ms。要与 100 Hz 时代的"延迟 2 步 = 20 ms"
+> 等价，用 `--action-delay 10`。
 
 **与训练对齐的四件事**（脚本里已固化，改训练配置时要同步）：
 
@@ -394,7 +502,7 @@ D:\miniconda\envs\RM\python.exe scripts\mujoco_sim2sim.py --episodes 8 ^
 |---|---|
 | 观测 | 25 维：`gyro×0.25 → gravity → commands(3) → hip_pos_rel(4) → dof_vel×0.05 → last_action` |
 | 动作 | 6 维全力矩：髋 `×2.5` 夹 ±20 Nm、轮 `×1.0` 夹 ±4.92 Nm；策略输出先 clip 到 ±8 |
-| 控制 | 100 Hz（物理 2000 Hz × 20 子步） |
+| 控制 | 500 Hz（物理 2000 Hz × 4 子步）—— 与 Isaac 侧 `sim.dt=1/1000 × decimation 2` 同频 |
 | knee | 不在动作里：每控制步由 `FiveBarSolver` 用实测 hip 解出膝目标，位置伺服 kp=1000 / kv=25 |
 
 **已验证结果**（`model_11695`，8 个随机种子）：8/8 跑满 20 s，稳定段倾角 0.88°、
@@ -422,3 +530,93 @@ D:\miniconda\envs\RM\python.exe scripts\mujoco_sim2sim.py --episodes 8 ^
 `build_mjcf.py` 会把它转成 `base_link_converted.obj`（35 MB，**仅视觉**，加载约 1.4 s）；
 碰撞仍用 box 近似。加 `--no-convert-big-meshes` 可跳过转换（视觉退化为方块，加载更快）。
 
+## 11. 500 Hz 迁移实测结论（2026-12-14，RTX 4060 Laptop 8 GB）
+
+### 11.1 链路已验证
+
+| 检查 | 结果 |
+|---|---|
+| `tools/import_cad_urdf.py` | 10 关节 / 11 link / 2 loop 锚点；限位与旧表逐值一致 |
+| `tools/fit_planar_model.py` | 连杆 0.145 / 0.270 m；CAD 位闭链残差 3.7e-11 m；squat 0.171561 m |
+| `tools/verify_kinematics.py` | **90/90 全通过**（结构/限位/运动学/闭合/轮半径/接口） |
+| `tools/build_asset.py` | USD 生成成功（含 32 MB base_link 网格） |
+| `tools/check_env.py` | 25 维观测 / 6 维动作 / 10 关节名正确 / `max_episode_length=10000` |
+| `tools/build_mjcf.py` + `mujoco_sim2sim.py` | 总质量 **12.858 kg**、500 Hz / 4 子步、起立 1/1、闭链残留 0.00 mm、倾角 0.45° |
+| `tools/export_onnx_torch.py` | ONNX opset 18、`control_hz=500`、torch↔onnx 相对误差 1.7e-7、`warnings=[]` |
+
+### 11.2 训练成本（实测）
+
+- 96 步/迭代 × 256 envs ⇒ **2.7 s/迭代**，吞吐 **≈9 k steps/s**；
+- 换算：1 s 仿真时间 ≈ **14 s 墙钟**（0.07× 实时）；20 s episode ≈ 4.7 min；
+- 对比 100 Hz 时代（19 k steps/s、0.74× 实时）：**同样仿真经验量约 10 倍墙钟**。
+
+### 11.3 旧策略能否直接用在新配置（关键实验）
+
+用 `play.py` 在**新 URDF + 500 Hz** 环境里确定性回放旧 100 Hz 模型（`model_13194`）：
+
+| 协议 | 结果 |
+|---|---|
+| 2 回合（默认带观测噪声） | 2/2 站满 20 s，平均 \|pitch\| 2.95° |
+| 5 回合（`--no-noise`） | **仅 1/5 站满**，其余 4 回合都在 3000 步（6 s 宽限到期）终止，`\|roll\|` 最大 **89°**（侧翻） |
+
+**结论：旧策略不能稳定迁移到 500 Hz**（合计 2/7），失败模式是侧翻。所以"推理 500 Hz"必须重新训练，
+不能只改固件节拍。
+
+### 11.4 暖启动 vs 从头（各 ~200 轮，`Squat-Fixed`，256 envs）
+
+| 指标（末轮，训练 rollout） | 从头（141 轮后停） | 暖启动（200 轮） |
+|---|---:|---:|
+| Mean episode length | 9020 / 10000 | **7743 / 10000** |
+| `Height/now`（目标 0.1677） | 0.1885（+20.8 mm） | **0.1708（+3.1 mm，最好时 0.1672）** |
+| `Episode_Reward/upright` | 0.0003（倾角 ≈24°） | **0.153（倾角 ≈9°）** |
+| 确定性回放（`play.py`，站满 20 s） | 未测（模型更差） | **0/2（6 s 宽限期到点未起立）** |
+
+读法：
+
+1. 从头训练很快找到"**躺着不倒**"的局部最优（episode 跑满但 upright≈0、高度高 20 mm），
+   这是奖励设计想避免的搭便车行为；
+2. 暖启动虽然一上来被 5× 频率打崩（首轮 episode 275 步），但 **26 轮就把倾角拉回 10°**，
+   高度也回到目标 ±3 mm —— 旧策略的先验仍然有用；
+3. 但两者都**还没达到可用水平**：确定性回放都撑不住，说明 200 轮在 500 Hz 下远不够
+   （200 轮 = 38 s 仿真时间，不到 2 个 episode）。
+
+### 11.5 建议的下一步（按性价比排序）
+
+1. **首选：两段式课程**（省 ~10 倍墙钟）
+   - 先在 **100 Hz** 把新 URDF 的"起立 + 蹲姿平衡"练到收敛（旧模型 `--resume` 起步，几百轮）；
+   - 再切 **500 Hz 短程微调**（`num_steps_per_env` 96、`lr 3e-4`、探索 std 减半），
+     让策略适应 2 ms 决策；微调必须用**确定性回放**验收，防止"训练指标好、回放更差"的漂移。
+2. **全程 500 Hz 长训**：`Chassis-Stand-Up-Squat-Fixed → Squat → Height` 课程，
+   按 §0.4 的成本，起立段约需 3~5 k 轮（≈4~7 h），高度段再 5~10 k 轮（≈7~15 h）。
+3. 无论哪条路，先做两个**低成本校正**：
+   - 探索噪声：同一 `std` 在 5× 频率下每秒注入能量约 ×5，建议 `init_std` 1.8→1.0、
+     `--std_max` 1.2→0.6，再按需要回调；
+   - 动作延迟：先 `action_delay_max=4`（8 ms）跑通，再逐步加到 20（40 ms），
+     否则开局就被"40 ms 滞后 + 24° 倾角 + 12.86 kg 新惯量"三件事同时打崩。
+
+### 11.6 长训命令（可直接复制）
+
+```powershell
+# A) 从头、500 Hz（干净但慢）
+D:\miniconda\envs\RM\python.exe scripts\train.py --headless ^
+  --task Chassis-Stand-Up-Squat-Fixed-v0 --num_envs 256 --max_iterations 3000 ^
+  --export_interval 500 --run_name v2_500hz_c1
+
+# B) 暖启动、500 Hz（先 100 Hz 练熟新 URDF，再微调）
+D:\miniconda\envs\RM\python.exe scripts\train.py --headless ^
+  --task Chassis-Stand-Up-Squat-Fixed-v0 --num_envs 256 --max_iterations 1000 ^
+  --resume --load_run ".*v2_500hz_c1" --load_checkpoint -1 ^
+  --export_interval 250 --run_name v2_500hz_c1_ft
+
+# 每段结束都用确定性回放验收（必须站满 20 s）
+D:\miniconda\envs\RM\python.exe scripts\play.py --headless ^
+  --task Chassis-Stand-Up-Squat-Fixed-v0 --checkpoint "<run>\model_XXXX.pt" ^
+  --num_envs 1 --episodes 5 --no-assist --no-noise
+
+# 训练结束后导出 500 Hz 部署件
+D:\miniconda\envs\RM\python.exe tools\export_onnx_torch.py ^
+  --checkpoint "<run>\model_XXXX.pt" --task Chassis-Stand-Up-Squat-Fixed-v0
+```
+
+> ⚠️ `play.py` 的"站满 20 s"是唯一可信的验收标准：训练 rollout 里高 episode 长度
+> 可能只是"躺着不倒"（§11.4）。

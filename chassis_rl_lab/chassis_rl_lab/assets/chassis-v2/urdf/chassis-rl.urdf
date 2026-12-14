@@ -1,0 +1,685 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ==========================================================================
+  chassis-rl.urdf —— 新版 CAD URDF 的**规范化命名副本**（自动生成，请勿手改）
+
+  来源: D:\Robomaster\RL\chassis\chassis\urdf\chassis.urdf
+  生成: python tools/import_cad_urdf.py
+
+  本文件只做了两件事：
+    1) 关节 / link / 网格文件名换成训练流水线的规范名（见脚本里的映射表）；
+    2) mesh 路径 package://chassis/meshes/X -> package://chassis-rl/meshes/X。
+  几何、质量、质心、惯量、关节轴、限位、loop_joint 锚点**全部原样保留**。
+
+  下一步（生成开链 sim URDF，左侧翻轴 + 限位取负交换、删 loop_joint）：
+    用 tools/build_sim_urdf.py 以本文件为输入生成 chassis-rl-sim.urdf
+  ==========================================================================
+-->
+
+<!--
+  ==========================================================================
+  Isaac Lab 版本（在 SolidWorks 原始导出 chassis_export_raw.urdf 上补全；
+  几何、质量、质心、惯量一个数都没改，只补了仿真必需的信息）：
+
+  1) 限位 / effort / velocity 直接沿用已验证的旧版 chassis-rl（同一套五连杆、
+     同一批电机和减速箱）：
+         左前髋 [-1.48894, +0.0001]   左后髋 [-0.0001, +1.489639]
+         左前膝 [-0.0001, +1.999047]  左后膝 [-1.9995, +0.0001]
+         右前髋 [-0.0001, +1.48894]   右后髋 [-1.489639, +0.0001]
+         右前膝 [-1.999047, +0.0001]  右后膝 [-0.0001, +1.9995]
+         髋 / 膝 effort = 40 N·m, velocity = 16.755 rad/s
+         轮 effort = 4.92 N·m, velocity = 61.4705 rad/s
+     q = 0 = CAD 装配位 = 腿收起的机械端位，位于每个限位区间内部 1e-4 rad。
+
+  2) 髋关节和车轮关节的 axis 由 (0,1,0) 取反为 (0,-1,0)：这次导出的 CAD
+     装配把关节轴法向选反了，取反后正方向的物理转向与旧版 URDF、与实车
+     固件一致（q -> -q，零位位姿不变），所以上面的限位数值可以原样照搬。
+     膝关节在两种约定下本来就一致，未改动。
+
+  3) 每条腿用 <loop_joint type="spherical"> 闭合成五连杆：轮轴中心与后小腿
+     （lr_knee / rr_knee）上的轴孔重合。isaacsim.asset.importer.urdf >= 2.1
+     会把它转成 articulation 之外的 PhysicsSphericalJoint，由 PhysX 真正约束
+     闭环，而不是当成第 11、12 个自由度。锚点由本文件 q = 0 的正运动学算出
+     （写进文件保留 10 位小数，回到 q = 0 的闭环残差 4e-11 m）。
+
+  4) 质量对账：SolidWorks 装配体里电池、4 个髋关节电机、2 个膝减速箱等零件
+     用了"覆盖质量"，而 URDF 导出器是按零件材料算质量的，覆盖值没进导出
+     （导出后整车只有 8.704 kg，SW 装配体是 12.858 kg，质心也差 9 mm）。
+     这里把缺的 4.154 kg 按 SW 的整车质量、质心 (0, -0.651, 0) mm 和惯量
+     张量反算成一个等效刚体，并入 base_link（见 tools/apply_sw_mass.py）。
+     所以 base_link 的 9.6375 kg = 原壳体 5.4835 kg + 4.154 kg 等效质量；
+     合并后整车质量 12.858 kg、质心 (0, -0.651, 0) mm、惯量张量与 SW 一致。
+     质量来源（SW 覆盖值）：电池 0.780、髋电机 0.950×4、膝减速箱 0.456×2、
+     轮 0.179×2。
+  ==========================================================================
+-->
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot
+  name="chassis">
+  <link
+    name="base_link">
+    <inertial>
+      <origin
+        xyz="0.00350581473055155 -0.00180588436326174 0.0061322472053658"
+        rpy="0 0 0" />
+      <mass
+        value="9.63750152723628" />
+      <inertia
+        ixx="0.169195013757776"
+        ixy="0.0047997923196409"
+        ixz="0.00596981327854769"
+        iyy="0.114170302225436"
+        iyz="0.000580872245722822"
+        izz="0.228366765548577" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/base_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="right_front_ham">
+    <inertial>
+      <origin
+        xyz="-0.0763343891231127 0.0110401690544527 0.0136601777083542"
+        rpy="0 0 0" />
+      <mass
+        value="0.23776599157837" />
+      <inertia
+        ixx="9.02418313871855E-05"
+        ixy="-1.75750696871334E-06"
+        ixz="0.000115694693607878"
+        iyy="0.000794921893432886"
+        iyz="3.14381873283328E-07"
+        izz="0.000712732566136756" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_front_ham.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_front_ham.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="right_front_hip"
+    type="revolute">
+    <origin
+      xyz="0.064609 -0.15952 0.034457"
+      rpy="0 0 3.1416" />
+    <parent
+      link="base_link" />
+    <child
+      link="right_front_ham" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-0.000100"
+      upper="1.488940"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <link
+    name="right_front_calf">
+    <inertial>
+      <origin
+        xyz="0.154385784005503 -0.00866642460625955 -0.113136574114819"
+        rpy="0 0 0" />
+      <mass
+        value="0.539975555886647" />
+      <inertia
+        ixx="0.00107579030706218"
+        ixy="-1.17052850311969E-06"
+        ixz="0.00117753657939934"
+        iyy="0.00285287362107605"
+        iyz="1.16615330704646E-06"
+        izz="0.00183381015900281" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_front_calf.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_front_calf.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="right_front_knee"
+    type="revolute">
+    <origin
+      xyz="-0.142731771956117 0.0360000000000001 0.0255468447027634"
+      rpy="0 0 0" />
+    <parent
+      link="right_front_ham" />
+    <child
+      link="right_front_calf" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-1.999047"
+      upper="0.000100"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <link
+    name="right_wheel">
+    <inertial>
+      <origin
+        xyz="1.29563176051554E-14 -0.0080210124614648 6.53643805748061E-15"
+        rpy="0 0 0" />
+      <mass
+        value="0.185586824732092" />
+      <inertia
+        ixx="0.000291191772899986"
+        ixy="3.0143022866314E-18"
+        ixz="1.98146298343281E-07"
+        iyy="0.000572681813596303"
+        iyz="1.43091211254581E-18"
+        izz="0.000291284858756343" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_wheel.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_wheel.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="wheel_right"
+    type="continuous">
+    <origin
+      xyz="0.217732380885655 0.0289200000000057 -0.159664054545367"
+      rpy="0 0 0" />
+    <parent
+      link="right_front_calf" />
+    <child
+      link="right_wheel" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      effort="4.92"
+      velocity="61.4705" />
+  </joint>
+  <link
+    name="right_back_ham">
+    <inertial>
+      <origin
+        xyz="0.101313532832304 0.0103685338202875 0.0181379406748349"
+        rpy="0 0 0" />
+      <mass
+        value="0.264181068752086" />
+      <inertia
+        ixx="8.42069867649099E-05"
+        ixy="2.20875505764971E-10"
+        ixz="-8.05094707056271E-05"
+        iyy="0.000574665658172353"
+        iyz="8.22634114055373E-10"
+        izz="0.000521693030236968" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_back_ham.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_back_ham.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="right_back_hip"
+    type="revolute">
+    <origin
+      xyz="-0.085391 -0.16452 0.034457"
+      rpy="0 0 3.1416" />
+    <parent
+      link="base_link" />
+    <child
+      link="right_back_ham" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-1.489639"
+      upper="0.000100"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <link
+    name="right_back_calf">
+    <inertial>
+      <origin
+        xyz="-0.119059609013272 -0.016659052058975 -0.0884741597538871"
+        rpy="0 0 0" />
+      <mass
+        value="0.366082940156201" />
+      <inertia
+        ixx="0.000524879860913833"
+        ixy="-6.93055074856753E-07"
+        ixz="-0.00053875188138771"
+        iyy="0.00136709393369971"
+        iyz="-5.61108847158438E-07"
+        izz="0.000855562347025757" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_back_calf.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/right_back_calf.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="right_back_knee"
+    type="revolute">
+    <origin
+      xyz="0.142731378702083 0.0310000000000063 0.0255490417394199"
+      rpy="0 0 0" />
+    <parent
+      link="right_back_ham" />
+    <child
+      link="right_back_calf" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-0.000100"
+      upper="1.999500"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <link
+    name="left_front_ham">
+    <inertial>
+      <origin
+        xyz="0.098206134962731 0.0124343892526507 0.0175757055439783"
+        rpy="0 0 0" />
+      <mass
+        value="0.319105435249668" />
+      <inertia
+        ixx="0.000110752892942041"
+        ixy="1.58167595304579E-06"
+        ixz="-0.000104125226997002"
+        iyy="0.000734685557217744"
+        iyz="2.82915316436818E-07"
+        izz="0.000670994563211505" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_front_ham.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_front_ham.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="left_front_hip"
+    type="revolute">
+    <origin
+      xyz="0.064609 0.16148 0.034457"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="left_front_ham" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-1.488940"
+      upper="0.000100"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <link
+    name="left_front_calf">
+    <inertial>
+      <origin
+        xyz="-0.154385783472149 -0.00866642749185215 -0.113136573593713"
+        rpy="0 0 0" />
+      <mass
+        value="0.539975550185246" />
+      <inertia
+        ixx="0.00107579030380166"
+        ixy="1.17053080123521E-06"
+        ixz="-0.0011775365759361"
+        iyy="0.00285287361758759"
+        iyz="1.16615313461211E-06"
+        izz="0.00183381015637214" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_front_calf.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_front_calf.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="left_front_knee"
+    type="revolute">
+    <origin
+      xyz="0.142731771956117 0.0360000000000001 0.0255468447027635"
+      rpy="0 0 0" />
+    <parent
+      link="left_front_ham" />
+    <child
+      link="left_front_calf" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-0.000100"
+      upper="1.999047"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <link
+    name="left_wheel">
+    <inertial>
+      <origin
+        xyz="2.45172128042134E-14 -0.00802101291087584 1.05956909912663E-14"
+        rpy="0 0 0" />
+      <mass
+        value="0.18558680362743" />
+      <inertia
+        ixx="0.000291191750900906"
+        ixy="3.68397640871844E-18"
+        ixz="-1.98146300680442E-07"
+        iyy="0.000572681770514556"
+        iyz="2.42877297697023E-18"
+        izz="0.000291284836737337" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_wheel.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_wheel.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="wheel_left"
+    type="continuous">
+    <origin
+      xyz="-0.217732380885658 0.0289200000000057 -0.159664054545365"
+      rpy="0 0 0" />
+    <parent
+      link="left_front_calf" />
+    <child
+      link="left_wheel" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      effort="4.92"
+      velocity="61.4705" />
+  </joint>
+  <link
+    name="left_back_ham">
+    <inertial>
+      <origin
+        xyz="-0.103388135055686 0.0106662600237265 0.0185093042180248"
+        rpy="0 0 0" />
+      <mass
+        value="0.250300139687897" />
+      <inertia
+        ixx="7.86948514062494E-05"
+        ixy="-2.20986166101061E-10"
+        ixz="7.24585257052147E-05"
+        iyy="0.000520124122488528"
+        iyz="8.22608953822843E-10"
+        izz="0.00047243228081952" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_back_ham.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.498039215686275 0.498039215686275 0.498039215686275 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_back_ham.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="left_back_hip"
+    type="revolute">
+    <origin
+      xyz="-0.0853914744436743 0.166476539599765 0.0344565660516891"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="left_back_ham" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-0.000100"
+      upper="1.489639"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <link
+    name="left_back_calf">
+    <inertial>
+      <origin
+        xyz="0.119375255313451 -0.0166912688970326 -0.0887487087927382"
+        rpy="0 0 0" />
+      <mass
+        value="0.331938162908083" />
+      <inertia
+        ixx="0.000472791667350337"
+        ixy="6.23749567371136E-07"
+        ixz="0.000484766945458515"
+        iyy="0.00123093684773971"
+        iyz="-5.04997962442652E-07"
+        izz="0.00077021775160768" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_back_calf.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://chassis-rl/meshes/left_back_calf.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="left_back_knee"
+    type="revolute">
+    <origin
+      xyz="-0.142731378702083 0.0310000000000063 0.0255490417394199"
+      rpy="0 0 0" />
+    <parent
+      link="left_back_ham" />
+    <child
+      link="left_back_calf" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-1.999500"
+      upper="0.000100"
+      effort="40"
+      velocity="16.755" />
+  </joint>
+  <loop_joint name="left_calf_axle" type="spherical">
+    <link1 link="left_wheel" rpy="0 0 0" xyz="0 0 0" />
+    <link2 link="left_back_calf" rpy="0 0 0" xyz="0.2177312442 0.0289234604 -0.1596658176" />
+  </loop_joint>
+  <loop_joint name="right_calf_axle" type="spherical">
+    <link1 link="right_wheel" rpy="0 0 0" xyz="0 0 0" />
+    <link2 link="right_back_calf" rpy="0 0 0" xyz="-0.2177308065 0.0289211020 -0.1596662516" />
+  </loop_joint>
+</robot>

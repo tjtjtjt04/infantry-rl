@@ -17,9 +17,11 @@ __all__ = ["ChassisStandUpPPORunnerCfg", "ChassisStandUpPPORunnerCfg_PLAY"]
 class ChassisStandUpPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     """起立任务的 PPO 训练配置。"""
 
-    # 每 env 每次迭代采样 48 步（默认 24）：起立需要连续多步同向力矩，
-    # 加长视野让 PPO 能把"推起来"的长期收益归因到动作上。
-    num_steps_per_env = 48
+    # 每 env 每次迭代采样 96 步：起立需要连续多步同向力矩，加长视野让 PPO 能把
+    # "推起来"的长期收益归因到动作上。
+    # 500 Hz 控制下 96 步 = 0.192 s 的 rollout 窗口（100 Hz 时代 48 步 = 0.48 s；
+    # 若要严格保持同一秒级视野，改成 240 步，代价是每次迭代的采样成本 ×5）。
+    num_steps_per_env = 96
     max_iterations = 1500
     save_interval = 50
     experiment_name = "chassis_rl_stand_up"
@@ -49,15 +51,19 @@ class ChassisStandUpPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         value_loss_coef=1.0,
         use_clipped_value_loss=True,
         clip_param=0.2,
-        entropy_coef=0.002,  # 100 Hz 训练：降熵，防止探索 std 爆炸（原 0.01）
+        # 降熵，防止探索 std 爆炸（原 0.01）。rsl_rl 对优势做了全局归一化、actor/critic
+        # 是独立网络，所以"奖励按 dt 缩小 5 倍"不改变熵项的相对权重，此系数无需换算。
+        entropy_coef=0.002,
         num_learning_epochs=5,
         num_mini_batches=4,
         learning_rate=1.0e-3,
         schedule="adaptive",
-        # 100 Hz 控制：gamma/lam 按"保持与 50 Hz 相同的时间视野"换算
-        # （50 Hz: gamma=0.99, lam=0.95 → 100 Hz: sqrt 关系）
-        gamma=0.995,
-        lam=0.975,
+        # gamma/lam 按"保持与 100 Hz 相同的**每秒**折扣/迹衰减"换算：
+        # gamma_new = gamma_old^(dt_new/dt_old) = 0.995^(1/5) ≈ 0.999
+        # lam_new  = lam_old^(1/5)             = 0.975^(1/5) ≈ 0.995
+        # （历史：50 Hz 用 gamma=0.99 / lam=0.95，100 Hz 用 0.995 / 0.975 = sqrt 关系）
+        gamma=0.999,
+        lam=0.995,
         desired_kl=0.01,
         max_grad_norm=1.0,
     )

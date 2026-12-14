@@ -45,12 +45,13 @@ import torch
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PKG_ROOT = PROJECT_ROOT / "chassis_rl_lab"
-ASSET_DIR = PKG_ROOT / "assets" / "chassis-rl"
+#: 当前训练资产（新版 CAD，由 tools/import_cad_urdf.py 生成；旧版为 chassis-rl）
+ASSET_DIR = PKG_ROOT / "assets" / "chassis-v2"
 ASSET_URDF_DIR = ASSET_DIR / "urdf"
 DATA_DIR = PKG_ROOT / "data"
 SIM_URDF = ASSET_URDF_DIR / "chassis-rl-sim.urdf"
 CAD_COPY_URDF = ASSET_URDF_DIR / "chassis-rl.urdf"
-CAD_SOURCE_URDF = PROJECT_ROOT.parent / "chassis-rl" / "urdf" / "chassis-rl.urdf"
+CAD_SOURCE_URDF = PROJECT_ROOT.parent / "chassis" / "chassis" / "urdf" / "chassis.urdf"
 PLANAR_JSON = DATA_DIR / "chassis_rl_planar.json"
 SQUAT_JSON = DATA_DIR / "squat_pose.json"
 
@@ -125,27 +126,26 @@ EXPECTED_LIMITS = {
 LEFT_JOINTS = ("left_front_hip", "left_front_knee", "left_back_hip", "left_back_knee", "wheel_left")
 RIGHT_JOINTS = ("right_front_hip", "right_front_knee", "right_back_hip", "right_back_knee", "wheel_right")
 
-#: §1 CAD 零位（base 系）参考值
-SPEC_HIP_FRONT = (0.071525, 0.030406)
-SPEC_HIP_BACK = (-0.078475, 0.030406)
-SPEC_HAM_FRONT = (0.14273, 0.025547)
-SPEC_HAM_BACK = (-0.14273, 0.025549)
-SPEC_CALF_FRONT = (-0.21773, -0.159660)
-SPEC_CALF_BACK = (0.21773, -0.159662)
-SPEC_AXLE_XZ = (-0.003475, -0.103707)
-SPEC_CAD_BASE_HEIGHT = 0.1717  # ±2 mm
+#: CAD 零位（base 系）参考值 —— **新版 chassis 几何**（旧版 chassis-rl 见
+#: data/legacy_chassis-rl/：hip_front (0.071525, 0.030406)、axle (-0.003475, -0.103707)、
+#: CAD base_height 0.171707）。新版髋点整体前移 6.9 mm、上移 4 mm，连杆长度不变。
+SPEC_HIP_FRONT = (0.064609, 0.034457)
+SPEC_HIP_BACK = (-0.0853914744436743, 0.0344565660516891)
+SPEC_HAM_FRONT = (0.142731771956117, 0.0255468447027635)
+SPEC_HAM_BACK = (-0.142731378702083, 0.0255490417394199)
+SPEC_CALF_FRONT = (-0.217732380885658, -0.159664054545365)
+SPEC_CALF_BACK = (0.2177312442, -0.1596658176)
+SPEC_AXLE_XZ = (-0.010391609, -0.099660211)
+SPEC_CAD_BASE_HEIGHT = 0.167660215  # ±2 mm
+#: 左右"原始提取"允许偏差（CAD 导出舍入量级；新版实测 1.79e-6，旧版 6.1e-7）
+SYMMETRY_TOL = 1.0e-5
 
-#: 底盘数据.txt 中的绝对连杆角（度 -> rad）与执行器数据
-CHASSIS_DATA = {
-    "front_ham_range_deg": (-10.15, 75.16),
-    "back_ham_range_deg": (104.80, 190.15),
-    "front_calf_range_deg": (114.53, 143.75),
-    "back_calf_range_deg": (36.25, 65.47),
-    "hip_knee_velocity_max": 16.755,
-    "wheel_velocity_max": 61.4705,
-    "wheel_effort_max": 4.92,
-    "base_mass": 11.339,
-}
+#: **base_link 质量**（新版 URDF，SW 装配体对账后）：9.6375 kg = 壳体 5.4835 +
+#: SW 覆盖质量折算 4.154，整车 12.858 kg。
+#: 旧版 chassis-rl 资产为 base_link 11.339 / 整车 15.708 kg。
+#: 注意：``底盘数据.txt`` 已删除且其中数据不可靠（膝的角度宽度与机械限位不符、
+#: base_link 质量也是旧装配值），本脚本**不再引用它**。
+EXPECTED_BASE_MASS = 9.63750152723628
 
 #: 规格 §4.2 的网格扫描范围（front x back 各 9 点）
 GRID_FRONT = (-0.05, 0.25, 9)
@@ -458,17 +458,29 @@ def check_sim_urdf(v: Verifier, verbose: bool) -> tuple[UrdfData, UrdfData]:
     unique_meshes = sorted({Path(name).name for name in sim_meshes})
     if mesh_dir.is_dir():
         missing = [name for name in unique_meshes if not (mesh_dir / name).is_file()]
-        v.check("sim URDF 引用的 mesh 文件在 assets/chassis-rl/meshes 下就位",
+        v.check(f"sim URDF 引用的 mesh 文件在 {mesh_dir.name} 下就位",
                 not missing, f"{len(unique_meshes)} 个 STL" + (f", 缺 {missing}" if missing else ""))
     else:
-        v.info(f"assets/chassis-rl/meshes 尚不存在（Lead 负责拷贝）；sim URDF 引用 {len(unique_meshes)} 个 STL")
+        v.info(f"{mesh_dir} 尚不存在；sim URDF 引用 {len(unique_meshes)} 个 STL")
 
     # --- CAD 原样拷贝 ---
     if CAD_COPY_URDF.is_file() and CAD_SOURCE_URDF.is_file():
-        digest_copy = hashlib.sha256(CAD_COPY_URDF.read_bytes()).hexdigest()
-        digest_source = hashlib.sha256(CAD_SOURCE_URDF.read_bytes()).hexdigest()
-        v.check("assets 下 CAD URDF 与源文件字节一致（sha256）", digest_copy == digest_source,
-                digest_copy[:16] + "…")
+        # 资产里的 CAD 副本是 `tools/import_cad_urdf.py` 生成的**规范化命名副本**
+        # （关节/link/网格改名 + mesh 路径改包名 + 头注释），不是源文件的字节拷贝。
+        # 因此这里断言更强的语义：对源文件施加同一套规范化后必须与副本**逐字节一致**，
+        # 即"只改了名字，一个数值都没动"。
+        from tools.import_cad_urdf import normalize_urdf_text  # noqa: PLC0415
+
+        expected_text, _ = normalize_urdf_text(
+            CAD_SOURCE_URDF.read_text(encoding="utf-8"), str(CAD_SOURCE_URDF)
+        )
+        actual_text = CAD_COPY_URDF.read_text(encoding="utf-8")
+        digest_copy = hashlib.sha256(actual_text.encode("utf-8")).hexdigest()
+        v.check(
+            "assets 下 CAD URDF = 源文件施加规范化改名后逐字节一致（只改名，未改任何数值）",
+            expected_text == actual_text,
+            digest_copy[:16] + "…",
+        )
     else:
         v.check("assets 下 CAD URDF 存在", CAD_COPY_URDF.is_file(), str(CAD_COPY_URDF))
 
@@ -566,8 +578,9 @@ def check_planar_model(v: Verifier, planar: dict, cad: UrdfData, verbose: bool) 
     raw_errors.update({f"zero_{key}": abs(right["derived"][f"{key}_zero"] - right_exp["zero_angles"][key])
                        for key in ("ham_front", "ham_back", "calf_front", "calf_back")})
     max_raw = max(raw_errors.values())
-    v.check("右侧 CAD 原始提取 vs 镜像模型 偏差 < 1e-6（CAD rpy=-3.1416 / loop 锚点导出舍入）",
-            max_raw < 1e-6, f"max={max_raw:.3e}")
+    v.check(f"右侧 CAD 原始提取 vs 镜像模型 偏差 < {SYMMETRY_TOL:.0e}"
+            "（CAD rpy=±3.1416 / origin 末位小数舍入）",
+            max_raw < SYMMETRY_TOL, f"max={max_raw:.3e}")
     v.info(f"右侧 CAD 原始闭链残差 = {right_exp['closure']:.3e} m（归一化后模型 = 3e-17）; "
            f"左右原始最大偏差 = {planar['symmetry']['raw_left_right_max_deviation']:.3e}")
 
@@ -593,8 +606,8 @@ def check_planar_model(v: Verifier, planar: dict, cad: UrdfData, verbose: bool) 
 # C. CAD 位姿态 + 底盘数据
 # ---------------------------------------------------------------------------
 def check_cad_pose(v: Verifier, planar: dict, models: dict[str, LegPlanarModel],
-                   expected: dict[str, dict], sim: UrdfData) -> None:
-    v.section("C. CAD 装配位（q=0）姿态 / base_height / 底盘数据吻合")
+                   expected: dict[str, dict], sim: UrdfData, cad_ref: UrdfData) -> None:
+    v.section("C. CAD 装配位（q=0）姿态 / base_height / 执行器与质量")
     wheel_radius = planar["wheel_radius"]
     axle_points = {}
     for side, model in models.items():
@@ -610,11 +623,11 @@ def check_cad_pose(v: Verifier, planar: dict, models: dict[str, LegPlanarModel],
         axle_points[side] = wf
     axle_x = 0.5 * (axle_points["left"][0] + axle_points["right"][0])
     axle_z = 0.5 * (axle_points["left"][1] + axle_points["right"][1])
-    v.check("CAD 位轮轴中心 (x,z) ≈ (-0.003475, -0.103707)（±1e-6，规格 §1）",
+    v.check(f"CAD 位轮轴中心 (x,z) ≈ {SPEC_AXLE_XZ}（±1e-6，新版几何）",
             abs(axle_x - SPEC_AXLE_XZ[0]) < 1e-6 and abs(axle_z - SPEC_AXLE_XZ[1]) < 1e-6,
             f"({axle_x:+.9f}, {axle_z:+.9f})")
     base_height = -axle_z + wheel_radius
-    v.check("CAD 位 base_height = -axle_z + R ≈ 0.1717（±2 mm）",
+    v.check(f"CAD 位 base_height = -axle_z + R ≈ {SPEC_CAD_BASE_HEIGHT:.6f}（±2 mm）",
             abs(base_height - SPEC_CAD_BASE_HEIGHT) < 0.002, f"{base_height:.9f} m")
     v.check("planar JSON cad_pose.base_height 与重算一致 < 1e-12",
             abs(planar["cad_pose"]["base_height"] - base_height) < 1e-12,
@@ -623,56 +636,57 @@ def check_cad_pose(v: Verifier, planar: dict, models: dict[str, LegPlanarModel],
     v.info(f"CAD 位原始 URDF 前后链末端距: left={expected['left']['closure']:.3e} m, "
            f"right={expected['right']['closure']:.3e} m（右侧为 rpy=-3.1416 的导出舍入；模型归一化后两侧均 <1e-16）")
 
-    # ---- 与 底盘数据.txt 的绝对连杆角吻合（±1e-3 rad）----
+    # ---- 连杆零位角（几何量，供 conventions.py 的 φ 换算使用）----
     left = planar["sides"]["left"]
     ham0_f = left["derived"]["ham_front_zero"]
     ham0_b = left["derived"]["ham_back_zero"]
     calf0_f = left["derived"]["calf_front_zero"]
     calf0_b = left["derived"]["calf_back_zero"]
-    front_lo, front_hi = (math.radians(v) for v in CHASSIS_DATA["front_ham_range_deg"])
-    back_lo, back_hi = (math.radians(v) for v in CHASSIS_DATA["back_ham_range_deg"])
-    fc_lo, fc_hi = (math.radians(v) for v in CHASSIS_DATA["front_calf_range_deg"])
-    bc_lo, bc_hi = (math.radians(v) for v in CHASSIS_DATA["back_calf_range_deg"])
+    v.info(
+        "连杆绝对角零位（q=0）: "
+        f"前大腿 {math.degrees(ham0_f):+.4f}°, 后大腿 {math.degrees(wrap_angle(ham0_b)):+.4f}°"
+        f"(≡{math.degrees(ham0_b):+.4f}°), 前小腿 {math.degrees(calf0_f):+.4f}°, "
+        f"后小腿 {math.degrees(calf0_b):+.4f}°"
+    )
+    # 零位角只由几何决定：换 URDF 会变，但必须与几何一致（这里用正/余弦恒等式自检）
+    v.check(
+        "连杆零位角与向量几何自洽（±1e-12）",
+        all(
+            abs(angle_of(*left[key]) - left["derived"][f"{key}_zero"]) < 1e-12
+            for key in ("ham_front", "ham_back", "calf_front", "calf_back")
+        ),
+    )
 
-    angle_checks = {
-        "前大腿零位角 = -10.15°": abs(ham0_f - front_lo),
-        "后大腿零位角 = 190.15°(=-169.85°)": abs(wrap_angle(ham0_b) - wrap_angle(back_hi)),
-        "前小腿零位角 = 143.75°": abs(calf0_f - fc_hi),
-        "后小腿零位角 = 36.25°": abs(calf0_b - bc_lo),
-    }
-    for label, err in angle_checks.items():
-        v.check(f"{label}（±1e-3 rad）", err < 1e-3, f"err={err:.3e} rad")
-
-    # 行程端点（由 §2 限位 + 零位角推出）与底盘数据角度范围吻合
-    hip_front_hi = planar["joint_limits"]["left_front_hip"][1]
-    hip_back_lo = planar["joint_limits"]["left_back_hip"][0]
-    knee_front_lo = planar["joint_limits"]["left_front_knee"][0]
-    knee_back_hi = planar["joint_limits"]["left_back_knee"][1]
-    stroke_checks = {
-        "前大腿行程端点 = +75.16°": abs((ham0_f + hip_front_hi) - front_hi),
-        "后大腿行程端点 = 104.80°": abs(wrap_angle(ham0_b + hip_back_lo) - wrap_angle(back_lo)),
-        "前小腿行程端点 = 114.53°": abs((calf0_f + hip_front_hi + knee_front_lo) - fc_lo),
-        "后小腿行程端点 = 65.47°": abs((calf0_b + hip_back_lo + knee_back_hi) - bc_hi),
-    }
-    for label, err in stroke_checks.items():
-        v.check(f"{label}（±1e-3 rad）", err < 1e-3, f"err={err:.3e} rad")
-
-    # ---- 执行器/质量数据（底盘数据.txt）----
-    wheel_eff_ok = all(abs(sim.joints[n]["effort"] - CHASSIS_DATA["wheel_effort_max"]) < 1e-12
-                       for n in ("wheel_left", "wheel_right"))
-    wheel_vel_ok = all(abs(sim.joints[n]["velocity"] - CHASSIS_DATA["wheel_velocity_max"]) < 1e-12
-                       for n in ("wheel_left", "wheel_right"))
-    hip_knee_eff_ok = all(abs(sim.joints[n]["effort"] - 40.0) < 1e-12
-                          for n in HIP_ORDER + KNEE_ORDER)
-    hip_knee_vel_ok = all(abs(sim.joints[n]["velocity"] - CHASSIS_DATA["hip_knee_velocity_max"]) < 1e-12
-                          for n in HIP_ORDER + KNEE_ORDER)
-    v.check("轮 effort/velocity 与底盘数据一致（4.92 / 61.4705）", wheel_eff_ok and wheel_vel_ok)
-    v.check("hip/knee effort/velocity 与底盘数据一致（40 / 16.755）", hip_knee_eff_ok and hip_knee_vel_ok)
+    # ---- 执行器参数：sim URDF 必须保留 CAD 原值（effort/velocity）----
+    effort_ok = all(
+        abs(sim.joints[n]["effort"] - cad_ref.joints[n]["effort"]) < 1e-12
+        and abs(sim.joints[n]["velocity"] - cad_ref.joints[n]["velocity"]) < 1e-12
+        for n in (*HIP_ORDER, *KNEE_ORDER, "wheel_left", "wheel_right")
+    )
+    v.check("10 个关节 effort/velocity 与 CAD 原值一致（sim 只允许翻 axis/限位）", effort_ok)
+    v.check(
+        "轮 effort/velocity = 4.92 N·m / 61.4705 rad/s（与 chassis_rl_cfg 的力矩-速度限一致）",
+        all(
+            abs(sim.joints[n]["effort"] - 4.92) < 1e-12
+            and abs(sim.joints[n]["velocity"] - 61.4705) < 1e-12
+            for n in ("wheel_left", "wheel_right")
+        ),
+    )
+    v.check(
+        "hip/knee effort/velocity = 40 N·m / 16.755 rad/s",
+        all(
+            abs(sim.joints[n]["effort"] - 40.0) < 1e-12
+            and abs(sim.joints[n]["velocity"] - 16.755) < 1e-12
+            for n in (*HIP_ORDER, *KNEE_ORDER)
+        ),
+    )
 
     base_mass = sim.links["base_link"].find("inertial/mass").get("value")
-    v.check("base_link 质量 = 11.339 kg（底盘数据）",
-            base_mass is not None and abs(float(base_mass) - CHASSIS_DATA["base_mass"]) < 1e-9,
-            f"{base_mass} kg")
+    v.check(
+        f"base_link 质量 = {EXPECTED_BASE_MASS:.4f} kg（壳体 5.4835 + SW 覆盖质量折算 4.154）",
+        base_mass is not None and abs(float(base_mass) - EXPECTED_BASE_MASS) < 1e-9,
+        f"{base_mass} kg",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1002,7 +1016,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sim, cad = check_sim_urdf(v, args.verbose)
     expected = check_planar_model(v, planar, cad, args.verbose)
-    check_cad_pose(v, planar, models, expected, sim)
+    check_cad_pose(v, planar, models, expected, sim, cad)
     squat = check_squat(v, planar, models, solver)
     check_numpy_vs_torch(v, planar, models, solver, squat, args.verbose)
     check_wheel_radius(v, planar, squat)

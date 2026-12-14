@@ -17,8 +17,18 @@
 
 控制/仿真
 ---------
-- 物理 200 Hz（``sim.dt = 1/200``），decimation=2 → 控制 100 Hz；episode 20 s（2000 控制步）；
+- 物理 **1000 Hz**（``sim.dt = 1/1000``），decimation=2 → 控制 **500 Hz**（1 控制步 = 2 ms）；
+  episode 20 s = 10000 控制步。真机固件 ``RL_INFER_PERIOD_MS`` 必须同为 2 ms；
 - 关节符号约定：所有关节绕世界 +y 轴右手定则正转为正（左右同号）；轮子正转/正力矩 = +x 前进。
+
+频率换算（500 Hz 相对 100 Hz 调参基准）
+--------------------------------------
+奖励权重、课程长度、动作延迟、收腿稳定步数都是**按控制步**计的，控制频率换成 5 倍后
+必须按"保持同样的物理时间"换算，否则等于把所有奖励/课程强度都改了：
+
+- ``DT_STEP``：状态型（每步瞬时值）奖励权重 ×0.2 —— 每秒积分量不变；
+- ``DT_RATE``：变化率型奖励（``action_rate``，每步 ∝ dt²）权重 ×5 —— 每秒积分量不变；
+- 按步计的**时间长度**（课程/稳定/宽限期/动作延迟）全部 ×5。
 """
 
 from __future__ import annotations
@@ -48,8 +58,19 @@ from isaaclab.managers import (
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 
-from chassis_rl_lab.kinematics import HIP_ORDER, KNEE_ORDER, WHEEL_ORDER, load_squat_pose
-from chassis_rl_lab.robots.chassis_rl_cfg import CHASSIS_RL_CFG, SQUAT_BASE_HEIGHT
+from chassis_rl_lab.kinematics import (
+    HIP_ORDER,
+    KNEE_ORDER,
+    WHEEL_ORDER,
+    load_planar_model,
+    load_squat_pose,
+)
+from chassis_rl_lab.robots.chassis_rl_cfg import (
+    CHASSIS_RL_CFG,
+    CONTROL_HZ,
+    SQUAT_BASE_HEIGHT,
+    TUNED_HZ,
+)
 from chassis_rl_lab.tasks.common import mdp
 from chassis_rl_lab.tasks.common.mdp.actions import ChassisWheelLegActionCfg
 from chassis_rl_lab.tasks.common.mdp.sensor_noise import ACC_NOISE_CFG, GYRO_NOISE_CFG
@@ -60,30 +81,54 @@ def _joint_cfg(order) -> SceneEntityCfg:
     return SceneEntityCfg("robot", joint_names=list(order), preserve_order=True)
 
 
+# --------------------------------------------------------------------------- #
+# 频率换算系数（相对 100 Hz 调参基准；见模块 docstring）
+# --------------------------------------------------------------------------- #
+#: 控制步长比：100 Hz / 当前频率（500 Hz 时 = 0.2）
+DT_STEP: float = TUNED_HZ / CONTROL_HZ
+#: 变化率项权重比：当前频率 / 100 Hz（500 Hz 时 = 5.0）
+DT_RATE: float = CONTROL_HZ / TUNED_HZ
+#: 按步计的时间长度，从 100 Hz 基准换算到当前频率
+def _steps_at_ctrl_hz(steps_at_100hz: float) -> int:
+    """把"100 Hz 基准下的步数"换算成当前控制频率下的步数（保持物理时间不变）。"""
+    return int(round(steps_at_100hz * DT_RATE))
+
+
 #: 名义平衡高度 [m]（squat 附近；squat 运动学高度 0.1756 实测站住约 0.1716）
 NOMINAL_HEIGHT: float = SQUAT_BASE_HEIGHT - 0.004
 #: **腿长最短**的 hip 姿态：机械收回端 q=0（CAD 姿态；关节限位下限端，squat 距它仅 0.035 rad）
 RETRACTED_HIPS: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
-#: 腿长最短时的 base 高度 [m]（运动学：0.171707）
-RETRACTED_BASE_HEIGHT: float = 0.1717070043
+#: 腿长最短时的 base 高度 [m] = q=0（CAD 位）的 base 高度，由运动学模型给出
+#: （旧版 chassis-rl 为 0.171707；新版 chassis 为 0.167660，髋点整体下移 4 mm）
+RETRACTED_CAD_POSE: dict = load_planar_model()["cad_pose"]
+RETRACTED_BASE_HEIGHT: float = float(RETRACTED_CAD_POSE["base_height"])
 #: 倒地起始姿态的 pitch 范围 [rad]（≈14~19°，实测"歪着靠在腿上"的稳定姿态）
 FALLEN_PITCH_RANGE: tuple[float, float] = (0.24, 0.34)
 #: 目标高度指令范围 [m]：
-#: - 下限 = 腿长最短（收回端）0.1717 m；
-#: - 上限 0.270 m 对应髋伸展 ~0.60 rad（运动学最高 0.2825 m @ 0.66 rad，再大闭链换分支）。
-HEIGHT_COMMAND_RANGE: tuple[float, float] = (0.172, 0.270)
+#: - 下限 = 腿长最短（收回端）+ 0.3 mm 余量；
+#: - 上限 = 收回端 + 0.0983 m（沿用 100 Hz 时代标定的 **行程**；新几何实测可达 0.2959 m，
+#:   对应髋伸展 ~0.60 rad，再大闭链会换装配分支，故不取满）。
+HEIGHT_COMMAND_RANGE: tuple[float, float] = (
+    RETRACTED_BASE_HEIGHT + 0.0003,
+    RETRACTED_BASE_HEIGHT + 0.0983,
+)
 #: 高度指令 curriculum 长度 [全局控制步]：前期从名义高度逐步放开到完整范围
-#: （0 = 不启用 curriculum，直接随机；48 步/iter ⇒ 1500 iter ≈ 72000）。
+#: （0 = 不启用 curriculum，直接随机；48 步/iter ⇒ 1500 iter）。
 #: 范围从 0.19 扩到 0.27 后拉长 curriculum，且配合高度误差惩罚，避免策略"站最低、忽略指令"。
-HEIGHT_CURRICULUM_STEPS: int = 48 * 1500
+#: 按时间换算：100 Hz 基准下 48×1500 步 = 720 s ⇒ 500 Hz 下 360000 步。
+HEIGHT_CURRICULUM_STEPS: int = _steps_at_ctrl_hz(48 * 1500)
 #: 阶段1"收腿稳定/自然倒地"总时长（控制步）：阶段1 不需要，置 0
 STAGE1_SETTLE_STEPS: int = 0
 #: 阶段2 开局"收腿稳定"步数（0.4 s）：髋 PD 把腿保持在最短姿态后再交给策略
-STAGE2_SETTLE_STEPS: int = 40  # 0.4 s @ 100 Hz（原 20 步 @ 50 Hz）
+STAGE2_SETTLE_STEPS: int = _steps_at_ctrl_hz(40)  # 0.4 s（100 Hz 时 40 步；500 Hz 时 200 步）
 #: **倒地方向课程**阶段长度 [全局控制步]：每 300 iter（48 步/iter）一个阶段。
 #: 阶段0：pitch 正方向倒地 + 辅助力退火；阶段1：pitch 负方向倒地 + 辅助力退火；
 #: 阶段2 起：无辅助力，pitch 正/负每个 episode 随机。
-CURRICULUM_PHASE_STEPS: int = 48 * 300
+CURRICULUM_PHASE_STEPS: int = _steps_at_ctrl_hz(48 * 300)
+#: 动作延迟上限 [控制步]：100 Hz 时代是 0~4 步（0~40 ms），500 Hz 下等价 0~20 步。
+#: 真机实测链路延迟只有几 ms（2~3 步），这里保留 40 ms 上限是为了鲁棒性；
+#: 想收紧就改小（如 6 = 12 ms）。
+ACTION_DELAY_MAX: int = _steps_at_ctrl_hz(4)
 
 
 # --------------------------------------------------------------------------- #
@@ -169,8 +214,9 @@ class ActionsCfg:
         assist_cycle_steps=CURRICULUM_PHASE_STEPS,
         assist_phases=2,
         assist_apply_after_warmup=True,
-        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=4,
+        # 鲁棒性：动作延迟 0~20 步（0~40 ms，步数按时间换算）/ 力矩缩放 ±10% /
+        # 力矩一阶低通 20~50 ms（时间常数按秒给，与频率无关）
+        action_delay_max=ACTION_DELAY_MAX,
         torque_scale_range=(0.9, 1.1),
         torque_lpf_tau_range=(0.02, 0.05),
     )
@@ -198,8 +244,8 @@ class ActionsCfgStage2:
         settle_hip_kd=10.0,
         # 阶段1 已学会轮平衡，阶段2 不再重新施加辅助
         balance_assist=False,
-        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=4,
+        # 鲁棒性：动作延迟 0~20 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
+        action_delay_max=ACTION_DELAY_MAX,
         torque_scale_range=(0.9, 1.1),
         torque_lpf_tau_range=(0.02, 0.05),
     )
@@ -432,37 +478,51 @@ class EventCfgHeight(EventCfg):
 # --------------------------------------------------------------------------- #
 @configclass
 class RewardsCfg:
-    """**阶段1 奖励**：起立 + 平衡（高度跟踪关闭）。"""
+    """**阶段1 奖励**：起立 + 平衡（高度跟踪关闭）。
 
-    alive = RewTerm(func=mdp.is_alive, weight=1.0)  # 存活（提高权重：鼓励活满 1000 步）
-    upright = RewTerm(func=mdp.upright, weight=2.0, params={"denom": 0.02})  # 姿态竖直（窄核）
-    tilt = RewTerm(func=mdp.tilt_l2, weight=-3.0)  # 倾斜度平方惩罚（全程有梯度）
-    pitch_progress = RewTerm(func=mdp.pitch_progress, weight=-1.5)  # 姿态改善过程奖励
+    权重按 ``DT_STEP``（状态型，×0.2）与 ``DT_RATE``（变化率型，×5）换算到 500 Hz，
+    括号里是 100 Hz 时代的原始标定值——**语义是"每秒"不变**，不是把奖励强度改了。
+    """
+
+    alive = RewTerm(func=mdp.is_alive, weight=1.0 * DT_STEP)  # 存活（100 Hz: 1.0）
+    upright = RewTerm(
+        func=mdp.upright, weight=2.0 * DT_STEP, params={"denom": 0.02}
+    )  # 姿态竖直（窄核；100 Hz: 2.0）
+    tilt = RewTerm(func=mdp.tilt_l2, weight=-3.0 * DT_STEP)  # 倾斜度平方惩罚（100 Hz: -3.0）
+    pitch_progress = RewTerm(
+        func=mdp.pitch_progress, weight=-1.5 * DT_STEP
+    )  # 姿态改善过程奖励（100 Hz: -1.5）
     # 左右腿对称（抑制"劈叉"站姿）：髋角左右差的平方 + 左右轮速差
-    hip_symmetry = RewTerm(func=mdp.hip_symmetry_l2, weight=-2.0)
-    wheel_symmetry = RewTerm(func=mdp.wheel_symmetry_l2, weight=-0.02)
+    hip_symmetry = RewTerm(func=mdp.hip_symmetry_l2, weight=-2.0 * DT_STEP)
+    wheel_symmetry = RewTerm(func=mdp.wheel_symmetry_l2, weight=-0.02 * DT_STEP)
     # 高度跟踪（阶段1 关闭）
-    base_height_track = RewTerm(func=mdp.base_height_track, weight=0.0, params={"sigma": 0.001})
+    base_height_track = RewTerm(
+        func=mdp.base_height_track, weight=0.0, params={"sigma": 0.001}
+    )
     height_rate = RewTerm(func=mdp.height_rate_l2, weight=0.0)
-    base_lin_vel = RewTerm(func=mdp.base_lin_vel_xy_l2, weight=-1.0)
-    base_ang_vel_xy = RewTerm(func=mdp.base_ang_vel_xy_l2, weight=-0.1)
-    yaw_rate = RewTerm(func=mdp.yaw_rate_l2, weight=-0.3)
-    dof_vel = RewTerm(func=mdp.dof_vel_l2, weight=-0.0005)
-    dof_acc = RewTerm(func=mdp.dof_acc_l2, weight=-2.5e-7)
-    torques = RewTerm(func=mdp.torques_l2, weight=-1.0e-4)
-    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.01)
-    dof_pos_limits = RewTerm(func=mdp.dof_pos_limits, weight=-1.0)
-    terminating = RewTerm(func=mdp.is_terminated, weight=-200.0)  # 摔倒终止惩罚（加大：减少 failed_to_recover）
+    base_lin_vel = RewTerm(func=mdp.base_lin_vel_xy_l2, weight=-1.0 * DT_STEP)
+    base_ang_vel_xy = RewTerm(func=mdp.base_ang_vel_xy_l2, weight=-0.1 * DT_STEP)
+    yaw_rate = RewTerm(func=mdp.yaw_rate_l2, weight=-0.3 * DT_STEP)
+    dof_vel = RewTerm(func=mdp.dof_vel_l2, weight=-0.0005 * DT_STEP)
+    dof_acc = RewTerm(func=mdp.dof_acc_l2, weight=-2.5e-7 * DT_STEP)
+    torques = RewTerm(func=mdp.torques_l2, weight=-1.0e-4 * DT_STEP)
+    # 变化率项：每步幅值 ∝ dt²，故按 DT_RATE（×5）换算，保持"每秒抖动代价"不变
+    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.01 * DT_RATE)
+    dof_pos_limits = RewTerm(func=mdp.dof_pos_limits, weight=-1.0 * DT_STEP)
+    # 每 episode 一次的终止惩罚：不随频率换算（episode 仍是 20 s）
+    terminating = RewTerm(func=mdp.is_terminated, weight=-200.0)
 
 
 @configclass
 class RewardsCfgHeight(RewardsCfg):
-    """**阶段2 奖励**：在阶段1基础上打开高度跟踪。"""
+    """**阶段2 奖励**：在阶段1基础上打开高度跟踪（权重同样按 DT_STEP 换算）。"""
 
     # 高度跟踪：指数核（近处精确）+ 误差平方惩罚（大误差时有梯度，防"站最低忽略指令"）
-    base_height_track = RewTerm(func=mdp.base_height_track, weight=3.0, params={"sigma": 0.0025})
-    height_error = RewTerm(func=mdp.height_error_l2, weight=-40.0)
-    height_rate = RewTerm(func=mdp.height_rate_l2, weight=-0.05)
+    base_height_track = RewTerm(
+        func=mdp.base_height_track, weight=3.0 * DT_STEP, params={"sigma": 0.0025}
+    )
+    height_error = RewTerm(func=mdp.height_error_l2, weight=-40.0 * DT_STEP)
+    height_rate = RewTerm(func=mdp.height_rate_l2, weight=-0.05 * DT_STEP)
 
 
 # --------------------------------------------------------------------------- #
@@ -473,8 +533,10 @@ class TerminationsCfg:
     """终止项：time_out + 超时未恢复。"""
 
     time_out = DoneTerm(func=base_mdp.time_out, time_out=True)
+    # grace_steps = 6 s 宽限期（100 Hz 时 600 步；500 Hz 时 3000 步）
     failed_to_recover = DoneTerm(
-        func=mdp.failed_to_recover, params={"limit_rad": 0.50, "grace_steps": 600}
+        func=mdp.failed_to_recover,
+        params={"limit_rad": 0.50, "grace_steps": _steps_at_ctrl_hz(600)},
     )
     # NaN/数值爆炸防护：根状态或关节状态出现 NaN/Inf、或速度超限时立即终止该 env
     state_invalid = DoneTerm(
@@ -503,9 +565,10 @@ class ChassisStandUpEnvCfg(ManagerBasedRLEnvCfg):
     height_command_range: tuple[float, float] = HEIGHT_COMMAND_RANGE
 
     def __post_init__(self) -> None:
-        self.decimation = 2  # 100 Hz（1 个控制步 = 10 ms）
-        self.episode_length_s = 20.0  # 2000 个控制步
-        self.sim.dt = 1.0 / 200.0
+        # 控制 500 Hz = 物理 1000 Hz（1 ms）× decimation 2；1 个控制步 = 2 ms
+        self.decimation = 2
+        self.episode_length_s = 20.0  # 10000 个控制步
+        self.sim.dt = 1.0 / 1000.0
         self.sim.render_interval = self.decimation
         self.sim.device = "cuda:0"
         self.sim.physics_material = self.scene.ground.spawn.physics_material
@@ -617,8 +680,10 @@ class RewardsCfgSquat(RewardsCfg):
     - 其余存活/竖直/对称/速度/力矩惩罚继承基类。
     """
 
-    base_height_track = RewTerm(func=mdp.base_height_track, weight=2.0, params={"sigma": 0.001})
-    height_rate = RewTerm(func=mdp.height_rate_l2, weight=-0.05)
+    base_height_track = RewTerm(
+        func=mdp.base_height_track, weight=2.0 * DT_STEP, params={"sigma": 0.001}
+    )
+    height_rate = RewTerm(func=mdp.height_rate_l2, weight=-0.05 * DT_STEP)
 
 
 @configclass
@@ -658,7 +723,7 @@ class ActionsCfgSquat:
         wheel_torque_scale=1.0,
         clip_actions=8.0,
         wheel_unpowered_steps=0,
-        settle_steps=40,  # 0.4 s @ 100 Hz
+        settle_steps=STAGE2_SETTLE_STEPS,  # 0.4 s（500 Hz: 200 步）
         settle_hip_positions=list(RETRACTED_HIPS),
         settle_hip_kp=300.0,
         settle_hip_kd=10.0,
@@ -668,10 +733,10 @@ class ActionsCfgSquat:
         assist_kd=1.0,
         assist_scale_start=1.0,
         assist_scale_end=0.0,
-        assist_anneal_steps=48 * 600,
+        assist_anneal_steps=_steps_at_ctrl_hz(48 * 600),
         assist_apply_after_warmup=True,
-        # 鲁棒性：动作延迟 0~4 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
-        action_delay_max=4,
+        # 鲁棒性：动作延迟 0~20 步（0~40 ms）/ 力矩缩放 ±10% / 力矩一阶低通 20~50 ms
+        action_delay_max=ACTION_DELAY_MAX,
         torque_scale_range=(0.9, 1.1),
         torque_lpf_tau_range=(0.02, 0.05),
     )

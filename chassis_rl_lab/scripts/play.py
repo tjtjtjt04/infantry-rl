@@ -99,8 +99,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--sweep_interval",
         type=int,
-        default=100,
-        help="--height_sweep 的切换间隔（控制步，100 Hz；默认 100 步 = 1 s）",
+        default=500,
+        help="--height_sweep 的切换间隔（控制步，500 Hz；默认 500 步 = 1 s）",
     )
     parser.add_argument("--seed", type=int, default=None, help="随机种子（None = 用 agent cfg 默认）")
     parser.add_argument(

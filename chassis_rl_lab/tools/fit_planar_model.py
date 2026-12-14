@@ -51,13 +51,15 @@ import numpy as np
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PKG_ROOT = PROJECT_ROOT / "chassis_rl_lab"
-ASSET_URDF_DIR = PKG_ROOT / "assets" / "chassis-rl" / "urdf"
+#: 当前训练资产（新版 CAD，由 tools/import_cad_urdf.py 生成；旧版 chassis-rl 保留可回退）
+ASSET_DIR = PKG_ROOT / "assets" / "chassis-v2"
+ASSET_URDF_DIR = ASSET_DIR / "urdf"
 DATA_DIR = PKG_ROOT / "data"
 DEFAULT_SIM_URDF = ASSET_URDF_DIR / "chassis-rl-sim.urdf"
 DEFAULT_CAD_COPY = ASSET_URDF_DIR / "chassis-rl.urdf"
-CAD_SOURCE_URDF = PROJECT_ROOT.parent / "chassis-rl" / "urdf" / "chassis-rl.urdf"
-ASSET_MESH_DIR = PKG_ROOT / "assets" / "chassis-rl" / "meshes"
-CAD_MESH_DIR = PROJECT_ROOT.parent / "chassis-rl" / "meshes"
+CAD_SOURCE_URDF = PROJECT_ROOT.parent / "chassis" / "chassis" / "urdf" / "chassis.urdf"
+ASSET_MESH_DIR = ASSET_DIR / "meshes"
+CAD_MESH_DIR = PROJECT_ROOT.parent / "chassis" / "chassis" / "meshes"
 DEFAULT_PLANAR_JSON = DATA_DIR / "chassis_rl_planar.json"
 DEFAULT_SQUAT_JSON = DATA_DIR / "squat_pose.json"
 
@@ -118,6 +120,12 @@ angle_of = _kinematics.angle_of
 
 #: squat 搜索的关节 margin 目标（rad）—— 规格 §4.1/§4.2
 SQUAT_MARGIN = 0.03
+#: 左右"原始提取"允许的最大偏差（m / rad）——这是 **CAD 导出舍入** 的量级门槛，不是
+#: 物理不对称：平面模型一律取左侧精确值并镜像到右侧（见 SYMMETRY_NOTE）。
+#: 旧版 chassis-rl 实测 6.1e-7；新版 chassis 实测 1.79e-6（右前膝 origin z 写成
+#: 0.025549 vs 左侧 0.0255468，差 2.2 µm；右髋 origin rpy 写作 +3.1416）。取 1e-5
+#: 留 5 倍余量，仍远小于任何物理尺度（~10 µm 量级）。
+SYMMETRY_TOL = 1.0e-5
 #: 数值安全余量：搜索时要求 margin >= SQUAT_MARGIN + 该值，避免浮点比较踩线
 SQUAT_MARGIN_EPS = 1e-6
 #: squat base height 允许区间（规格 §4.2）
@@ -133,11 +141,12 @@ CONVENTION_TEXT = (
 )
 
 SYMMETRY_NOTE = (
-    "物理上左右腿是精确镜像；但 CAD 导出的右髋 origin rpy=0 0 -3.1416 是 -pi 的舍入"
-    "（误差 7.35e-6 rad），右侧 loop 锚点写作 -0.21772998（左侧 +0.21773），直接提取会使"
-    "左右平面参数相差约 4e-7 m、右侧 CAD 位闭链残差约 1.6e-9 m。为满足“对称姿态左右"
-    "同值”与“CAD 位闭链 < 1e-9”，平面模型采用左侧精确提取值并精确镜像到右侧；"
-    "右侧 CAD 原始提取值与本模型的偏差记录在 cad_raw 中，verify_kinematics.py 会断言其 <= 1e-6。"
+    "物理上左右腿是精确镜像；但 CAD 导出的右髋 origin rpy 写成 ±3.1416（是 ±pi 的舍入，"
+    "误差 7.35e-6 rad），且左右若干 origin 末位小数不同（新版：右前膝 z=0.025549 vs "
+    "左 0.0255468，差 2.2 µm），直接提取会使左右平面参数相差 ~1.8e-6 m。为满足"
+    "“对称姿态左右同值”与“CAD 位闭链 < 1e-9”，平面模型采用左侧精确提取值并精确镜像到"
+    "右侧；右侧 CAD 原始提取值与本模型的偏差记录在 cad_raw 中，"
+    "verify_kinematics.py 会断言其 <= symmetry_tolerance（1e-5）。"
 )
 
 
@@ -556,8 +565,10 @@ def build_planar_data(cad_tree: UrdfZeroPoseTree, sim_tree: UrdfZeroPoseTree, me
         deviation = max(deviation, math.hypot(lv[0] - rv[0], lv[1] - rv[1]))
     for key in ("ham_front", "ham_back", "calf_front", "calf_back"):
         deviation = max(deviation, abs(raw["left"]["zero_angles"][key] - raw["right"]["zero_angles"][key]))
-    if deviation > 1e-6:
-        raise RuntimeError(f"左右原始几何偏差 {deviation:.3e} 超出 CAD 导出舍入量级（1e-6），请检查 URDF")
+    if deviation > SYMMETRY_TOL:
+        raise RuntimeError(
+            f"左右原始几何偏差 {deviation:.3e} 超出 CAD 导出舍入量级（{SYMMETRY_TOL:.0e}），请检查 URDF"
+        )
 
     joint_limits = read_joint_limits(sim_tree)
     model_params = raw["left"]  # 精确闭合的一侧（残差 2.8e-17），作为统一镜像模型

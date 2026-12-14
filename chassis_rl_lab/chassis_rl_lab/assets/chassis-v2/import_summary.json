@@ -1,0 +1,47 @@
+{
+  "source_urdf": "D:\\Robomaster\\RL\\chassis\\chassis\\urdf\\chassis.urdf",
+  "source_meshes": "D:\\Robomaster\\RL\\chassis\\chassis\\meshes",
+  "asset_dir": "D:\\Robomaster\\RL\\chassis_rl_lab\\chassis_rl_lab\\assets\\chassis-v2",
+  "cad_urdf": "D:\\Robomaster\\RL\\chassis_rl_lab\\chassis_rl_lab\\assets\\chassis-v2\\urdf\\chassis-rl.urdf",
+  "sim_urdf": "D:\\Robomaster\\RL\\chassis_rl_lab\\chassis_rl_lab\\assets\\chassis-v2\\urdf\\chassis-rl-sim.urdf",
+  "mesh_dir": "D:\\Robomaster\\RL\\chassis_rl_lab\\chassis_rl_lab\\assets\\chassis-v2\\meshes",
+  "joint_rename": {
+    "jlf_hip": "left_front_hip",
+    "jlr_hip": "left_back_hip",
+    "jrf_hip": "right_front_hip",
+    "jrr_hip": "right_back_hip",
+    "jlf_knee": "left_front_knee",
+    "jlr_knee": "left_back_knee",
+    "jrf_knee": "right_front_knee",
+    "jrr_knee": "right_back_knee",
+    "jl_wheel": "wheel_left",
+    "jr_wheel": "wheel_right"
+  },
+  "link_rename": {
+    "base_link": "base_link",
+    "lf_hip": "left_front_ham",
+    "lr_hip": "left_back_ham",
+    "rf_hip": "right_front_ham",
+    "rr_hip": "right_back_ham",
+    "lf_knee": "left_front_calf",
+    "lr_knee": "left_back_calf",
+    "rf_knee": "right_front_calf",
+    "rr_knee": "right_back_calf",
+    "l_wheel": "left_wheel",
+    "r_wheel": "right_wheel"
+  },
+  "mesh_rename": {
+    "base_link.STL": "base_link.STL",
+    "lf_hip.STL": "left_front_ham.STL",
+    "lr_hip.STL": "left_back_ham.STL",
+    "rf_hip.STL": "right_front_ham.STL",
+    "rr_hip.STL": "right_back_ham.STL",
+    "lf_knee.STL": "left_front_calf.STL",
+    "lr_knee.STL": "left_back_calf.STL",
+    "rf_knee.STL": "right_front_calf.STL",
+    "rr_knee.STL": "right_back_calf.STL",
+    "l_wheel.STL": "left_wheel.STL",
+    "r_wheel.STL": "right_wheel.STL"
+  },
+  "generated_by": "tools/import_cad_urdf.py"
+}

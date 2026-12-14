@@ -56,7 +56,7 @@
 | --- | --- | --- |
 | `obs[6]` | `lin_vel_x_cmd` 前进速度指令 | **固定 0**（本任务不做速度跟踪，预留给后续） |
 | `obs[7]` | `ang_vel_yaw_cmd` 偏航角速度指令 | **固定 0** |
-| `obs[8]` | `height_cmd` 目标机体高度 | 每 episode 在 `[0.172, 0.270] m` 内随机；**函数内部已 ×5** |
+| `obs[8]` | `height_cmd` 目标机体高度 | 每 episode 在 `[0.16796, 0.26596] m` 内随机（= 收腿端 0.167660 + [0.3 mm, 98.3 mm]）；**函数内部已 ×5** |
 
 > **部署要点**：第 3 个数是 `height_cmd × 5`，不是 `height_cmd`。即目标高度 0.20 m → `obs[8] = 1.00`。
 > `ObsTerm` 的 `scale` 是 `null`（×1.0），×5 写在 `commands_obs()` 里，等价于 Fudan 的 `obs_scales.height_measurements=5.0`。
@@ -289,10 +289,9 @@ python tools\check_env.py
   这段策略输出被丢弃；第 41 步起 6 维全部生效。
 - 元数据里的 `hip_scale = 0.25` / `wheel_scale = 10.0` 是 **position / velocity 模式**的缩放，
   力矩模式下**不使用**；力矩模式只看 `hip_torque_scale` / `wheel_torque_scale`。
-- 训练期还有动作延迟 0~4 步、力矩缩放 ±10%、力矩一阶低通 20~50 ms 等鲁棒化随机化；
+- 训练期还有动作延迟 0~20 控制步（0~40 ms @500 Hz）、力矩缩放 ±10%、力矩一阶低通 20~50 ms 等鲁棒化随机化；
   部署侧不必复现（真实总线延迟天然存在），但**不要**再做额外的反向处理。
 - 输出端**没有**观测那样的归一化，不需要反归一化动作。
 
 > 注：`actions.py:568` 的 docstring 写"夹到 ±HIP_EFFORT_LIMIT=40 Nm"是**过期注释**，
 > 实际常量 `HIP_EFFORT_LIMIT = 20.0`（40 Nm 是执行器峰值，不是 clamp 上限）。
-

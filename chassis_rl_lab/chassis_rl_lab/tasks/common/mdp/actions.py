@@ -472,12 +472,16 @@ class ChassisWheelLegAction(ActionTerm):
         """鲁棒性：力矩缩放（每 env 随机）+ 一阶低通滤波（每 env 随机时间常数）。
 
         - ``torque_scale_range`` 模拟电机力矩标定误差（如 ±10%）；
-        - ``torque_lpf_tau_range`` 模拟电机/驱动响应滞后：``filt += dt/tau * (cmd - filt)``。
+        - ``torque_lpf_tau_range`` 模拟电机/驱动响应滞后。**时间常数按秒给**，
+          离散化用精确一阶保持形式 ``alpha = 1 - exp(-dt/tau)``：
+          这样 100 Hz ↔ 500 Hz 换算时滤波器的物理截止频率不变
+          （旧实现用 ``alpha = dt/tau``，一阶近似在 dt=10 ms/tau=20 ms 时给出
+          alpha=0.5 而精确值 0.393，会让"同一个 tau"在不同频率下行为明显不同）。
         """
         if self._torque_scale_range != (1.0, 1.0):
             cmd = cmd * self._torque_scale
         if float(self._torque_lpf_tau.max()) > 0.0:
-            alpha = self._dt / (self._torque_lpf_tau + 1.0e-6)
+            alpha = 1.0 - torch.exp(-self._dt / (self._torque_lpf_tau + 1.0e-6))
             cmd = filt + alpha * (cmd - filt)
         return cmd
 

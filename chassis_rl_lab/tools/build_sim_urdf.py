@@ -48,9 +48,11 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PKG_ROOT = PROJECT_ROOT / "chassis_rl_lab"
-ASSET_URDF_DIR = PKG_ROOT / "assets" / "chassis-rl" / "urdf"
-# CAD 源 URDF 在项目外：D:\Robomaster\RL\chassis-rl\urdf\chassis-rl.urdf
-DEFAULT_CAD_URDF = PROJECT_ROOT.parent / "chassis-rl" / "urdf" / "chassis-rl.urdf"
+#: 当前训练资产（新版 CAD 的规范化命名副本由 tools/import_cad_urdf.py 生成）
+ASSET_URDF_DIR = PKG_ROOT / "assets" / "chassis-v2" / "urdf"
+#: CAD 源 URDF：新版在 D:\Robomaster\RL\chassis\chassis\urdf\chassis.urdf，
+#: 但本脚本只接受**规范命名**的输入，所以默认用 import_cad_urdf.py 生成的副本。
+DEFAULT_CAD_URDF = ASSET_URDF_DIR / "chassis-rl.urdf"
 DEFAULT_CAD_COPY = ASSET_URDF_DIR / "chassis-rl.urdf"
 DEFAULT_SIM_URDF = ASSET_URDF_DIR / "chassis-rl-sim.urdf"
 
