@@ -485,10 +485,18 @@ class RewardsCfg:
     """
 
     alive = RewTerm(func=mdp.is_alive, weight=1.0 * DT_STEP)  # 存活（100 Hz: 1.0）
+    # 姿态竖直：核宽 denom 由 0.02 放宽到 0.05（exp(-20·x) 而不是 exp(-50·x)）。
+    # 原因（2026-12-14 实测）：500 Hz 3000 轮后策略稳定停在"前倾 24° 靠在腿上"的休息姿态
+    # （upright≈0.0003、height 高 14.6 mm、episode 满 20 s 不终止）。原窄核在 24° 处
+    # exp(-50·sin²24°)≈0.0003，没有任何梯度把机身拉回竖直；放宽到 exp(-20·x) 后
+    # 24° 处约 0.037、14° 处约 0.31、5° 处约 0.86，全行程都有朝向竖直的梯度，
+    # 同时远处仍很小（休息姿态拿不到"歪着也有奖励"的实惠）。
     upright = RewTerm(
-        func=mdp.upright, weight=2.0 * DT_STEP, params={"denom": 0.02}
-    )  # 姿态竖直（窄核；100 Hz: 2.0）
-    tilt = RewTerm(func=mdp.tilt_l2, weight=-3.0 * DT_STEP)  # 倾斜度平方惩罚（100 Hz: -3.0）
+        func=mdp.upright, weight=2.0 * DT_STEP, params={"denom": 0.05}
+    )  # 姿态竖直（100 Hz: 2.0，denom 原 0.02）
+    # 倾斜度平方惩罚：-3.0 → -6.0（100 Hz 基准）。24° 倾斜时每步惩罚
+    # -1.2×sin²24° ≈ -0.198，与存活奖励 +0.2 基本抵消，休息姿态不再划算。
+    tilt = RewTerm(func=mdp.tilt_l2, weight=-6.0 * DT_STEP)
     pitch_progress = RewTerm(
         func=mdp.pitch_progress, weight=-1.5 * DT_STEP
     )  # 姿态改善过程奖励（100 Hz: -1.5）
@@ -536,7 +544,11 @@ class TerminationsCfg:
     # grace_steps = 6 s 宽限期（100 Hz 时 600 步；500 Hz 时 3000 步）
     failed_to_recover = DoneTerm(
         func=mdp.failed_to_recover,
-        params={"limit_rad": 0.50, "grace_steps": _steps_at_ctrl_hz(600)},
+        # limit_rad 0.50（28.6°）→ 0.35（20.0°）：原阈值比"前倾 24° 靠在腿上"的
+        # 休息姿态（0.419 rad）还松，策略靠"刚好不到终止线"白拿存活奖励。
+        # 0.35 rad 仍远大于直立平衡时的倾角（实测 ~0.2~0.6°），且倒地起始
+        # pitch 范围 0.24~0.34 rad 仍在宽限期内；6 s 内立不到 20° 以内即判负。
+        params={"limit_rad": 0.35, "grace_steps": _steps_at_ctrl_hz(600)},
     )
     # NaN/数值爆炸防护：根状态或关节状态出现 NaN/Inf、或速度超限时立即终止该 env
     state_invalid = DoneTerm(

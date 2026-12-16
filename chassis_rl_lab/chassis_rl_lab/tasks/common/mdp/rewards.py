@@ -99,8 +99,10 @@ def upright(
     机身完全竖直时 g_xy = 0，奖励为 1；倾斜越大奖励越小。
     ``denom`` 越小核越窄（对倾角越严格）：
     - 蹲姿平衡任务：denom=0.2（= exp(-5x)）；
-    - 起立任务：denom=0.02（= exp(-50x)），17° 倾角时奖励 ≈ 0，避免"歪着不动
-      还能拿 65% 姿态奖励"的 reward hacking。
+    - 起立 / 蹲姿任务（2026-12-15 起）：denom=0.05（= exp(-20x)）—— 24° 时约 0.037、
+      14° 时约 0.31、5° 时约 0.86，全行程都有回正梯度；原 0.02（exp(-50x)）在 24° 时
+      已 ≈0（策略停在 24° 休息姿态拿不到任何回正信号）。远处（>25°）仍接近 0，
+      不会给"歪着不动"发姿态奖励。
     """
     asset: Articulation = env.scene[asset_cfg.name]
     gravity_xy_sq = torch.sum(torch.square(asset.data.projected_gravity_b[:, :2]), dim=1)
